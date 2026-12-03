@@ -37,6 +37,7 @@ taihe_generated_file_path = "$taihe_file_path/out/$subsystem_name/$part_name"
 ohos_taihe("run_udmf_taihe") {
   taihe_generated_file_path = "$taihe_generated_file_path"
   deps = [ ":copy_udmf_taihe" ]
+  use_ats = true
   outputs = [
     "$taihe_generated_file_path/src/ohos.data.intelligence.ani.cpp",
     "$taihe_generated_file_path/src/ohos.data.intelligence.abi.c",
@@ -138,10 +139,10 @@ taihe_shared_library("udmf_taihe_native") {
 generate_static_abc("udmf_abc") {
   base_url = "$taihe_generated_file_path"
   files = [
-    "$taihe_generated_file_path/@ohos.data.intelligence.ets",
-    "$taihe_generated_file_path/@ohos.data.unifiedDataChannel.ets",
-    "$taihe_generated_file_path/@ohos.data.uniformTypeDescriptor.ets",
-    "$taihe_generated_file_path/@ohos.data.uniformDataStruct.ets",
+    "$taihe_generated_file_path/@ohos.data.intelligence.ats",
+    "$taihe_generated_file_path/@ohos.data.unifiedDataChannel.ats",
+    "$taihe_generated_file_path/@ohos.data.uniformTypeDescriptor.ats",
+    "$taihe_generated_file_path/@ohos.data.uniformDataStruct.ats",
   ]
   is_boot_abc = "True"
   device_dst_file = "/system/framework/udmf_abc.abc"
