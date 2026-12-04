@@ -131,7 +131,7 @@ void FfiUDMFSetProperties(int64_t unifiedDataId, CUnifiedDataProperties properti
     AAFwk::WantParams wantP;
     SetDataParameters(properties.extras, wantP);
     prop->extras = wantP;
-    prop->tag = Utils::MallocCString(properties.tag);
+    prop->tag = properties.tag == nullptr ? "" : properties.tag;
     prop->shareOptions = UDMF::ShareOptions(properties.shareOptions);
     data->unifiedData_->SetProperties(prop);
 }
