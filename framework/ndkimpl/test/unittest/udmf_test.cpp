@@ -5299,6 +5299,105 @@ HWTEST_F(UDMFTest, GeneralEntry_EmptyArrayBufferReturnsError, TestSize.Level1)
     EXPECT_EQ(OH_UdmfRecord_GetGeneralEntry(record, type, &bytes, &count), UDMF_ERR);
 }
 
+HWTEST_F(UDMFTest, GeneralEntry_ArrayBufferLengthCorrect, TestSize.Level1)
+{
+    std::unique_ptr<OH_UdmfRecord, decltype(&OH_UdmfRecord_Destroy)> recordGuard(
+        OH_UdmfRecord_Create(), OH_UdmfRecord_Destroy);
+    auto record = recordGuard.get();
+    ASSERT_NE(record, nullptr);
+    const char* type = "ApplicationDefined-length";
+    const unsigned char data[] = "length-check";
+    unsigned int count = sizeof(data);
+    ASSERT_EQ(OH_UdmfRecord_AddGeneralEntry(record, type, data, count), UDMF_E_OK);
+    auto value = record->record_->GetEntry(type);
+    ASSERT_TRUE(std::holds_alternative<std::shared_ptr<Object>>(value));
+    auto object = std::get<std::shared_ptr<Object>>(value);
+    ASSERT_NE(object, nullptr);
+    int length = 0;
+    ASSERT_TRUE(object->GetValue(ARRAY_BUFFER_LENGTH, length));
+    EXPECT_EQ(length, static_cast<int>(count));
+}
+
+HWTEST_F(UDMFTest, AddArrayBuffer_IgnoresStaleLength, TestSize.Level1)
+{
+    std::unique_ptr<OH_UdmfRecord, decltype(&OH_UdmfRecord_Destroy)> recordGuard(
+        OH_UdmfRecord_Create(), OH_UdmfRecord_Destroy);
+    auto record = recordGuard.get();
+    ASSERT_NE(record, nullptr);
+    const char* type = "ApplicationDefined-stale-length";
+    std::vector<unsigned char> data(64, 'x');
+    std::unique_ptr<OH_UdsArrayBuffer, decltype(&OH_UdsArrayBuffer_Destroy)> bufferGuard(
+        OH_UdsArrayBuffer_Create(), OH_UdsArrayBuffer_Destroy);
+    auto buffer = bufferGuard.get();
+    ASSERT_NE(buffer, nullptr);
+    buffer->obj->value_[ARRAY_BUFFER] = std::vector<uint8_t>(data.begin(), data.end());
+    buffer->obj->value_[ARRAY_BUFFER_LENGTH] = 0;
+    ASSERT_EQ(OH_UdmfRecord_AddArrayBuffer(record, type, buffer), UDMF_E_OK);
+
+    std::unique_ptr<OH_UdsArrayBuffer, decltype(&OH_UdsArrayBuffer_Destroy)> readGuard(
+        OH_UdsArrayBuffer_Create(), OH_UdsArrayBuffer_Destroy);
+    auto readBuffer = readGuard.get();
+    ASSERT_NE(readBuffer, nullptr);
+    ASSERT_EQ(OH_UdmfRecord_GetArrayBuffer(record, type, readBuffer), UDMF_E_OK);
+    unsigned char* bytes = nullptr;
+    unsigned int count = 0;
+    ASSERT_EQ(OH_UdsArrayBuffer_GetData(readBuffer, &bytes, &count), UDMF_E_OK);
+    ASSERT_EQ(count, data.size());
+    ASSERT_TRUE(memcmp(bytes, data.data(), count) == 0);
+}
+
+HWTEST_F(UDMFTest, AddArrayBuffer_EmptyBufferRejected, TestSize.Level1)
+{
+    std::unique_ptr<OH_UdmfRecord, decltype(&OH_UdmfRecord_Destroy)> recordGuard(
+        OH_UdmfRecord_Create(), OH_UdmfRecord_Destroy);
+    auto record = recordGuard.get();
+    ASSERT_NE(record, nullptr);
+    const char* type = "ApplicationDefined-empty-buffer";
+    std::unique_ptr<OH_UdsArrayBuffer, decltype(&OH_UdsArrayBuffer_Destroy)> bufferGuard(
+        OH_UdsArrayBuffer_Create(), OH_UdsArrayBuffer_Destroy);
+    auto buffer = bufferGuard.get();
+    ASSERT_NE(buffer, nullptr);
+    buffer->obj->value_[ARRAY_BUFFER] = std::vector<uint8_t>();
+    EXPECT_EQ(OH_UdmfRecord_AddArrayBuffer(record, type, buffer), UDMF_E_INVALID_PARAM);
+}
+
+HWTEST_F(UDMFTest, AddArrayBuffer_OversizedBufferRejected, TestSize.Level1)
+{
+    std::unique_ptr<OH_UdmfRecord, decltype(&OH_UdmfRecord_Destroy)> recordGuard(
+        OH_UdmfRecord_Create(), OH_UdmfRecord_Destroy);
+    auto record = recordGuard.get();
+    ASSERT_NE(record, nullptr);
+    const char* type = "ApplicationDefined-oversized-buffer";
+    std::unique_ptr<OH_UdsArrayBuffer, decltype(&OH_UdsArrayBuffer_Destroy)> bufferGuard(
+        OH_UdsArrayBuffer_Create(), OH_UdsArrayBuffer_Destroy);
+    auto buffer = bufferGuard.get();
+    ASSERT_NE(buffer, nullptr);
+    buffer->obj->value_[ARRAY_BUFFER] = std::vector<uint8_t>(MAX_GENERAL_ENTRY_SIZE + 1, 'x');
+    EXPECT_EQ(OH_UdmfRecord_AddArrayBuffer(record, type, buffer), UDMF_E_INVALID_PARAM);
+}
+
+HWTEST_F(UDMFTest, AddArrayBuffer_NonEmptyBufferAccepted, TestSize.Level1)
+{
+    std::unique_ptr<OH_UdmfRecord, decltype(&OH_UdmfRecord_Destroy)> recordGuard(
+        OH_UdmfRecord_Create(), OH_UdmfRecord_Destroy);
+    auto record = recordGuard.get();
+    ASSERT_NE(record, nullptr);
+    const char* type = "ApplicationDefined-non-empty-buffer";
+    std::vector<unsigned char> data(64, 'y');
+    std::unique_ptr<OH_UdsArrayBuffer, decltype(&OH_UdsArrayBuffer_Destroy)> bufferGuard(
+        OH_UdsArrayBuffer_Create(), OH_UdsArrayBuffer_Destroy);
+    auto buffer = bufferGuard.get();
+    ASSERT_NE(buffer, nullptr);
+    buffer->obj->value_[ARRAY_BUFFER] = std::vector<uint8_t>(data.begin(), data.end());
+    ASSERT_EQ(OH_UdmfRecord_AddArrayBuffer(record, type, buffer), UDMF_E_OK);
+
+    unsigned char* bytes = nullptr;
+    unsigned int count = 0;
+    ASSERT_EQ(OH_UdmfRecord_GetGeneralEntry(record, type, &bytes, &count), UDMF_E_OK);
+    ASSERT_EQ(count, data.size());
+    ASSERT_TRUE(memcmp(bytes, data.data(), count) == 0);
+}
+
 HWTEST_F(UDMFTest, GeneralEntry_ConcurrentSameTypeSharesCache, TestSize.Level1)
 {
     std::unique_ptr<OH_UdmfRecord, decltype(&OH_UdmfRecord_Destroy)> recordGuard(
