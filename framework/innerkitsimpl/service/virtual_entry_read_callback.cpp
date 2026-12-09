@@ -28,28 +28,40 @@ constexpr size_t PROVIDER_BLOCK_BYTES = 5 * 1024 * 1024;
 constexpr char VIRTUAL_ENTRY_ASHMEM_NAME[] = "UdmfVirtualEntryResult";
 }
 
-int32_t VirtualEntryReadCallbackProxy::OnResult(int32_t status, const std::vector<uint8_t> &data)
+int32_t WriteVirtualEntryReadResult(MessageParcel &parcel, int32_t status, const std::vector<uint8_t> &data)
 {
     if (data.size() > PROVIDER_BLOCK_BYTES || (status != 0 && !data.empty())) {
         return -EINVAL;
     }
-    MessageParcel request;
-    MessageParcel reply;
-    if (!request.WriteInterfaceToken(IVirtualEntryReadCallback::GetDescriptor()) || !request.WriteInt32(status) ||
-        !request.WriteUint32(static_cast<uint32_t>(data.size()))) {
+    if (!parcel.WriteInt32(status) || !parcel.WriteUint32(static_cast<uint32_t>(data.size()))) {
         return -EIO;
     }
-    if (!data.empty()) {
-        sptr<Ashmem> memory = Ashmem::CreateAshmem(VIRTUAL_ENTRY_ASHMEM_NAME, static_cast<int32_t>(data.size()));
-        if (memory == nullptr || !memory->MapReadAndWriteAshmem()) {
-            return -ENOMEM;
-        }
-        bool written = memory->WriteToAshmem(data.data(), data.size(), 0);
-        memory->UnmapAshmem();
-        if (!written || !request.WriteAshmem(memory)) {
-            memory->CloseAshmem();
-            return -EIO;
-        }
+    if (data.empty()) {
+        return 0;
+    }
+    sptr<Ashmem> memory = Ashmem::CreateAshmem(VIRTUAL_ENTRY_ASHMEM_NAME, static_cast<int32_t>(data.size()));
+    if (memory == nullptr || !memory->MapReadAndWriteAshmem()) {
+        return -ENOMEM;
+    }
+    bool written = memory->WriteToAshmem(data.data(), data.size(), 0);
+    memory->UnmapAshmem();
+    if (!written || !parcel.WriteAshmem(memory)) {
+        memory->CloseAshmem();
+        return -EIO;
+    }
+    return 0;
+}
+
+int32_t VirtualEntryReadCallbackProxy::OnResult(int32_t status, const std::vector<uint8_t> &data)
+{
+    MessageParcel request;
+    MessageParcel reply;
+    if (!request.WriteInterfaceToken(IVirtualEntryReadCallback::GetDescriptor())) {
+        return -EIO;
+    }
+    int32_t ret = WriteVirtualEntryReadResult(request, status, data);
+    if (ret != 0) {
+        return ret;
     }
     MessageOption option(MessageOption::TF_ASYNC);
     auto remote = Remote();
