@@ -4339,6 +4339,40 @@ HWTEST_F(UdmfClientTest, ProcessDragIfInApp001, TestSize.Level1)
     EXPECT_NO_FATAL_FAILURE(UdmfClient::GetInstance().ProcessDragIfInApp(unifiedData, intentionDrag, key));
 }
 
+/**
+ * @tc.name: GetDataFromCacheRestoresImageFileUri
+ * @tc.desc: Restore the Image subclass when reading a generic FileUri record from the in-app cache.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UdmfClientTest, GetDataFromCacheRestoresImageFileUri, TestSize.Level1)
+{
+    const std::string uri = "file:///example/image.jpg";
+    auto object = std::make_shared<Object>();
+    object->value_[UNIFORM_DATA_TYPE] = std::string(GENERAL_FILE_URI);
+    object->value_[FILE_TYPE] = UtdUtils::GetUtdIdFromUtdEnum(IMAGE);
+    object->value_[ORI_URI] = uri;
+    auto genericRecord = std::make_shared<UnifiedRecord>(FILE_URI, object);
+    ASSERT_EQ(genericRecord->GetType(), IMAGE);
+
+    UnifiedData data;
+    data.AddRecord(genericRecord);
+    std::string intention = "drag";
+    std::string key;
+    auto &client = UdmfClient::GetInstance();
+    client.ProcessDragIfInApp(data, intention, key);
+
+    QueryOption query = { .key = key, .intention = UD_INTENTION_DRAG };
+    UnifiedData cachedData;
+    ASSERT_EQ(client.GetDataFromCache(query, cachedData), E_OK);
+    auto record = cachedData.GetRecordAt(0);
+    ASSERT_NE(record, nullptr);
+    EXPECT_NE(record, genericRecord);
+    EXPECT_EQ(record->GetType(), IMAGE);
+    EXPECT_EQ(record->GetSize(), static_cast<int64_t>(uri.size()));
+    EXPECT_EQ(record->GetEntry(GENERAL_FILE_URI), ValueType(object));
+    EXPECT_EQ(client.GetDataFromCache(query, cachedData), E_NOT_FOUND);
+}
+
 HWTEST_F(UdmfClientTest, SetData0024, TestSize.Level1)
 {
     CustomOption option;

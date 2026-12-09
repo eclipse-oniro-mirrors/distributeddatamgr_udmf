@@ -463,6 +463,7 @@ Status UdmfClient::GetDataFromCache(const QueryOption &query, UnifiedData &unifi
     if (it.first) {
         unifiedData = it.second;
         dataCache_.Erase(query.key);
+        UdmfConversion::ConvertRecordToSubclass(unifiedData);
         return E_OK;
     }
     return E_NOT_FOUND;
