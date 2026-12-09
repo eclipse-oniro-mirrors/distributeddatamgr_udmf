@@ -20,7 +20,6 @@
 #include <new>
 #include <utility>
 
-#include "ashmem.h"
 #include "ipc_skeleton.h"
 #include "logger.h"
 #include "napi_data_utils.h"
@@ -31,7 +30,6 @@
 namespace OHOS::UDMF {
 namespace {
 constexpr int32_t PROVIDER_BLOCK_BYTES = 5 * 1024 * 1024;
-constexpr char VIRTUAL_ENTRY_ASHMEM_NAME[] = "UdmfVirtualEntry";
 constexpr size_t MAX_CALLBACK_ARGUMENT_COUNT = 3;
 constexpr size_t PROMISE_HANDLER_COUNT = 2;
 constexpr size_t ID_ARGUMENT_INDEX = 0;
@@ -508,23 +506,7 @@ int32_t VirtualEntryProviderNapi::HandleReadRequest(MessageParcel &request, Mess
             "Virtual entry read request failed, offset=%{public}" PRId64 ", length=%{public}d, ret=%{public}d",
             offset, length, ret);
     }
-    if (!reply.WriteInt32(ret) || !reply.WriteUint32(bytes.size())) {
-        return -EIO;
-    }
-    if (ret != 0 || bytes.empty()) {
-        return 0;
-    }
-    sptr<Ashmem> memory = Ashmem::CreateAshmem(VIRTUAL_ENTRY_ASHMEM_NAME, static_cast<int32_t>(bytes.size()));
-    if (memory == nullptr || !memory->MapReadAndWriteAshmem()) {
-        return -ENOMEM;
-    }
-    bool written = memory->WriteToAshmem(bytes.data(), bytes.size(), 0);
-    memory->UnmapAshmem();
-    if (!written || !reply.WriteAshmem(memory)) {
-        memory->CloseAshmem();
-        return -EIO;
-    }
-    return 0;
+    return WriteVirtualEntryReadResult(reply, ret, bytes);
 }
 
 int32_t VirtualEntryProviderNapi::HandleAsyncReadRequest(MessageParcel &request)

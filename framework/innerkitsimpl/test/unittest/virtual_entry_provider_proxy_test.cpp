@@ -578,6 +578,22 @@ HWTEST_F(VirtualEntryProviderProxyTest, ReadCallback_ErrorWithPayload_RejectInva
 }
 
 /**
+ * @tc.name: WriteReadResult_InvalidPayload_LeaveParcelEmpty
+ * @tc.desc: Verify that the shared encoder rejects invalid results before writing to the parcel.
+ * @tc.type: FUNC
+ * @tc.author: agent
+ */
+HWTEST_F(VirtualEntryProviderProxyTest, WriteReadResult_InvalidPayload_LeaveParcelEmpty, TestSize.Level0)
+{
+    constexpr size_t maxReadBytes = 5 * 1024 * 1024;
+    MessageParcel parcel;
+    EXPECT_EQ(WriteVirtualEntryReadResult(parcel, -EIO, { 1 }), -EINVAL);
+    EXPECT_EQ(parcel.GetDataSize(), 0u);
+    EXPECT_EQ(WriteVirtualEntryReadResult(parcel, 0, std::vector<uint8_t>(maxReadBytes + 1)), -EINVAL);
+    EXPECT_EQ(parcel.GetDataSize(), 0u);
+}
+
+/**
  * @tc.name: ReadCallback_EmptyResults_ForwardSuccessAndFailure
  * @tc.desc: Verify empty content is valid for EOF and for an error result.
  * @tc.type: FUNC

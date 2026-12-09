@@ -23,7 +23,6 @@
 #include <utility>
 
 #include "ani_common_utils.h"
-#include "ashmem.h"
 #include "file.h"
 #include "iremote_stub.h"
 #include "concurrency_helpers.h"
@@ -44,7 +43,6 @@ constexpr uint32_t MAX_VIRTUAL_ENTRY_COUNT = 4096;
 constexpr size_t MAX_VIRTUAL_ENTRY_NAME_BYTES = 255;
 constexpr size_t MAX_VIRTUAL_ENTRY_ID_BYTES = 1024;
 constexpr int32_t PROVIDER_BLOCK_BYTES = 5 * 1024 * 1024;
-constexpr char VIRTUAL_ENTRY_ASHMEM_NAME[] = "UdmfVirtualEntry";
 constexpr char UNIFORM_DATA_STRUCT_NAMESPACE[] = "@ohos.data.uniformDataStruct.uniformDataStruct";
 
 class ScopedAniEnv final {
@@ -580,23 +578,7 @@ int32_t VirtualEntryProviderTaihe::HandleReadRequest(MessageParcel &request, Mes
     int32_t length = request.ReadInt32();
     std::vector<uint8_t> bytes;
     int32_t ret = Read(id, offset, length, bytes);
-    if (!reply.WriteInt32(ret) || !reply.WriteUint32(static_cast<uint32_t>(bytes.size()))) {
-        return -EIO;
-    }
-    if (ret != 0 || bytes.empty()) {
-        return 0;
-    }
-    sptr<Ashmem> memory = Ashmem::CreateAshmem(VIRTUAL_ENTRY_ASHMEM_NAME, static_cast<int32_t>(bytes.size()));
-    if (memory == nullptr || !memory->MapReadAndWriteAshmem()) {
-        return -ENOMEM;
-    }
-    bool written = memory->WriteToAshmem(bytes.data(), bytes.size(), 0);
-    memory->UnmapAshmem();
-    if (!written || !reply.WriteAshmem(memory)) {
-        memory->CloseAshmem();
-        return -EIO;
-    }
-    return 0;
+    return WriteVirtualEntryReadResult(reply, ret, bytes);
 }
 
 int32_t VirtualEntryProviderTaihe::HandleAsyncReadRequest(MessageParcel &request)

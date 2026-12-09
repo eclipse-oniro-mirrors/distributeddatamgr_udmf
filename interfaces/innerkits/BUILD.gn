@@ -50,6 +50,23 @@ config("udmf_core_config") {
   ]
 }
 
+config("virtual_entry_metadata_config") {
+  include_dirs = [ "data" ]
+}
+
+ohos_static_library("virtual_entry_metadata") {
+  sanitize = {
+    cfi = true
+    cfi_cross_dso = true
+    debug = false
+  }
+
+  sources = [ "data/virtual_entry.h" ]
+  public_configs = [ ":virtual_entry_metadata_config" ]
+  subsystem_name = "distributeddatamgr"
+  part_name = "udmf"
+}
+
 config("virtual_entry_provider_proxy_config") {
   include_dirs = [
     "${udmf_interfaces_path}/innerkits/data",
