@@ -463,7 +463,14 @@ Status UdmfClient::GetDataFromCache(const QueryOption &query, UnifiedData &unifi
     if (it.first) {
         unifiedData = it.second;
         dataCache_.Erase(query.key);
-        UdmfConversion::ConvertRecordToSubclass(unifiedData);
+        auto records = unifiedData.GetRecords();
+        for (auto &record : records) {
+            // Native file subclasses use a specific primary UTD and expose GENERAL_FILE_URI through GetUtdId2().
+            if (record != nullptr && record->GetUtdId() == GENERAL_FILE_URI && IsFileRecord(record->GetType())) {
+                UdmfConversion::ConvertRecordToSubclass(record);
+            }
+        }
+        unifiedData.SetRecords(std::move(records));
         return E_OK;
     }
     return E_NOT_FOUND;
