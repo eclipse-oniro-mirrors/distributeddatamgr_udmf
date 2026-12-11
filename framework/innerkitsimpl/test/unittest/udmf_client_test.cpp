@@ -4339,6 +4339,56 @@ HWTEST_F(UdmfClientTest, ProcessDragIfInApp001, TestSize.Level1)
     EXPECT_NO_FATAL_FAILURE(UdmfClient::GetInstance().ProcessDragIfInApp(unifiedData, intentionDrag, key));
 }
 
+/**
+ * @tc.name: GetDataFromCacheRestoresImageFileUri
+ * @tc.desc: Restore a generic FileUri record and preserve existing subclasses in the in-app cache.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UdmfClientTest, GetDataFromCacheRestoresImageFileUri, TestSize.Level1)
+{
+    const std::string uri = "file:///example/image.jpg";
+    auto object = std::make_shared<Object>();
+    object->value_[UNIFORM_DATA_TYPE] = std::string(GENERAL_FILE_URI);
+    object->value_[FILE_TYPE] = UtdUtils::GetUtdIdFromUtdEnum(IMAGE);
+    object->value_[ORI_URI] = uri;
+    auto genericRecord = std::make_shared<UnifiedRecord>(FILE_URI, object);
+    ASSERT_EQ(genericRecord->GetType(), IMAGE);
+    const std::string content = "systemApptestcontent1";
+    auto plainText = std::make_shared<PlainText>();
+    plainText->SetContent(content);
+    auto nativeImage = std::make_shared<Image>(uri);
+
+    UnifiedData data;
+    data.AddRecord(genericRecord);
+    data.AddRecord(plainText);
+    data.AddRecord(nativeImage);
+    std::string intention = "drag";
+    std::string key;
+    auto &client = UdmfClient::GetInstance();
+    client.ProcessDragIfInApp(data, intention, key);
+
+    QueryOption query = { .key = key, .intention = UD_INTENTION_DRAG };
+    UnifiedData cachedData;
+    ASSERT_EQ(client.GetDataFromCache(query, cachedData), E_OK);
+    auto record = cachedData.GetRecordAt(0);
+    ASSERT_NE(record, nullptr);
+    EXPECT_NE(record, genericRecord);
+    EXPECT_EQ(record->GetType(), IMAGE);
+    EXPECT_EQ(record->GetSize(), static_cast<int64_t>(uri.size()));
+    EXPECT_EQ(record->GetEntry(GENERAL_FILE_URI), ValueType(object));
+    auto cachedText = cachedData.GetRecordAt(1);
+    ASSERT_NE(cachedText, nullptr);
+    ASSERT_EQ(cachedText->GetType(), PLAIN_TEXT);
+    EXPECT_EQ(std::static_pointer_cast<PlainText>(cachedText)->GetContent(), content);
+    EXPECT_EQ(cachedText, plainText);
+    auto cachedImage = cachedData.GetRecordAt(2);
+    ASSERT_NE(cachedImage, nullptr);
+    ASSERT_EQ(cachedImage->GetType(), IMAGE);
+    EXPECT_EQ(std::static_pointer_cast<Image>(cachedImage)->GetUri(), uri);
+    EXPECT_EQ(cachedImage, nativeImage);
+    EXPECT_EQ(client.GetDataFromCache(query, cachedData), E_NOT_FOUND);
+}
+
 HWTEST_F(UdmfClientTest, SetData0024, TestSize.Level1)
 {
     CustomOption option;
