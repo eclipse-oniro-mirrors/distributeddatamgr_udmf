@@ -24,6 +24,7 @@ namespace OHOS {
 namespace ITypesUtil {
 using namespace UDMF;
 static constexpr int32_t NORMAL_MAX_PARCEL_SIZE = 128 * 1024 * 1024;
+static constexpr size_t MAX_UDMF_TYPES_COUNT = 1000;
 template<>
 bool Marshalling(const UnifiedData &input, MessageParcel &parcel)
 {
@@ -331,6 +332,10 @@ bool Unmarshalling(DataLoadInfo &output, MessageParcel &parcel)
     auto dataTlv = TLVObject(dataSetBytes);
     if (!TLVUtil::ReadTlv(output, dataTlv, TAG::TAG_DATA_LOAD_INFO)) {
         LOG_ERROR(UDMF_SERVICE, "Unmarshall dataLoadInfo failed!");
+        return false;
+    }
+    if (output.types.size() > MAX_UDMF_TYPES_COUNT) {
+        LOG_ERROR(UDMF_SERVICE, "DataLoadInfo types count exceeds limit: %{public}zu", output.types.size());
         return false;
     }
     return true;

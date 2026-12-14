@@ -37,6 +37,8 @@ using namespace OHOS;
 namespace OHOS::Test {
 using namespace std;
 
+static constexpr size_t MAX_UDMF_TYPES_COUNT = 1000;
+
 class UdmfTypesUtilTest : public testing::Test {
 public:
     static void SetUpTestCase();
@@ -485,5 +487,50 @@ HWTEST_F(UdmfTypesUtilTest, Unmarshalling016, TestSize.Level1)
     bool ret = ITypesUtil::Unmarshalling(output, parcel);
     EXPECT_EQ(ret, false);
     LOG_INFO(UDMF_TEST, "Unmarshalling016 end.");
+}
+
+/**
+ * @tc.name: Unmarshalling017
+ * @tc.desc: Abnormal testcase of Unmarshalling DataLoadInfo with types count exceeding limit
+ * @tc.type: FUNC
+ */
+HWTEST_F(UdmfTypesUtilTest, Unmarshalling017, TestSize.Level1)
+{
+    LOG_INFO(UDMF_TEST, "Unmarshalling017 begin.");
+    DataLoadInfo input;
+    for (size_t i = 0; i <= MAX_UDMF_TYPES_COUNT; ++i) {
+        input.types.emplace("type" + std::to_string(i));
+    }
+
+    MessageParcel parcel;
+    bool ret = ITypesUtil::Marshalling(input, parcel);
+    EXPECT_TRUE(ret);
+    DataLoadInfo output;
+    ret = ITypesUtil::Unmarshalling(output, parcel);
+    EXPECT_FALSE(ret);
+    LOG_INFO(UDMF_TEST, "Unmarshalling017 end.");
+}
+
+/**
+ * @tc.name: Unmarshalling018
+ * @tc.desc: Boundary testcase of Unmarshalling DataLoadInfo with types count at limit
+ * @tc.type: FUNC
+ */
+HWTEST_F(UdmfTypesUtilTest, Unmarshalling018, TestSize.Level1)
+{
+    LOG_INFO(UDMF_TEST, "Unmarshalling018 begin.");
+    DataLoadInfo input;
+    for (size_t i = 0; i < MAX_UDMF_TYPES_COUNT; ++i) {
+        input.types.emplace("type" + std::to_string(i));
+    }
+
+    MessageParcel parcel;
+    bool ret = ITypesUtil::Marshalling(input, parcel);
+    EXPECT_TRUE(ret);
+    DataLoadInfo output;
+    ret = ITypesUtil::Unmarshalling(output, parcel);
+    EXPECT_TRUE(ret);
+    ASSERT_EQ(input.types.size(), output.types.size());
+    LOG_INFO(UDMF_TEST, "Unmarshalling018 end.");
 }
 } // OHOS::Test
