@@ -133,7 +133,7 @@ void UtdConcurrentUpdateTest::SetNativeToken()
         .aplStr = "system_core",
     };
     SetSelfTokenID(GetAccessTokenId(&infoInstance));
-    AccesstokenKit::ReloadNativeTokenInfo();
+    AccessTokenKit::ReloadNativeTokenInfo();
 }
 
 static constexpr const char *K_TEST_JSON_STR = R"({
