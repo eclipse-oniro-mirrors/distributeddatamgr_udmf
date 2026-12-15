@@ -154,7 +154,7 @@ void UtdDynamicUpdateTest::SetNativeToken()
         .aplStr = "system_core",
     };
     SetSelfTokenID(GetAccessTokenId(&infoInstance));
-    AccesstokenKit::ReloadNativeTokenInfo();
+    AccessTokenKit::ReloadNativeTokenInfo();
 }
 
 void UtdDynamicUpdateTest::AllocHapToken1()
@@ -241,7 +241,7 @@ void UtdDynamicUpdateTest::AllocSysHapToken()
 
 void UtdDynamicUpdateTest::AllocFoundationToken()
 {
-    // Self-built "foundation" native token: AccesstokenKit::GetNativeTokenId("foundation")
+    // Self-built "foundation" native token: AccessTokenKit::GetNativeTokenId("foundation")
     // is silently denied (returns 0) on user builds, which would break the non-HAP identity
     // required by InstallDynamicUtds/UninstallDynamicUtds.
     SetNativeToken();
