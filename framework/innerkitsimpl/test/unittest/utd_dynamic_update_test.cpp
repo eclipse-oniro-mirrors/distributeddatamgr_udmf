@@ -16,7 +16,16 @@
 #include <gtest/gtest.h>
 
 #include <unistd.h>
+#include <sys/wait.h>
 #include <thread>
+#include <csignal>
+#include <cstdlib>
+#include <cstdio>
+#include <fstream>
+
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
 
 #include "token_setproc.h"
 #include "accesstoken_kit.h"
@@ -38,6 +47,8 @@ namespace OHOS::Test {
 constexpr const int32_t USER_ID = 100;
 constexpr const char *HAP_BUNDLE_NAME = "ohos.test.utddemo999";
 constexpr const char *SYS_HAP_BUNDLE_NAME = "ohos.test.utddemo998";
+constexpr const char *HOST_MODE_ENV = "UTD_DYNAMIC_TEST_HOST_MODE";
+constexpr const char *HOST_READY_MARKER = "/data/local/tmp/utd_dynamic_host_ready";
 
 class UtdDynamicUpdateTest : public testing::Test {
 public:
@@ -48,14 +59,56 @@ public:
     static void AllocHapToken1();
     static void AllocSysHapToken();
     static void AllocFoundationToken();
+
+private:
+    static void SetNativeToken();
+    static pid_t hostPid_;
 };
+
+pid_t UtdDynamicUpdateTest::hostPid_ = -1;
 
 void UtdDynamicUpdateTest::SetUpTestCase()
 {
+    if (getenv(HOST_MODE_ENV) != nullptr) {
+        return;
+    }
+    // RegisterTypeDescriptors is persisted by the "foundation" host (non-HAP native token)
+    // in a synchronous service callback, while the register caller must be a system HAP.
+    // Spawn a companion process as the host, like production does.
+    char exePath[PATH_MAX] = { 0 };
+    ssize_t len = readlink("/proc/self/exe", exePath, sizeof(exePath) - 1);
+    if (len <= 0) {
+        return;
+    }
+    exePath[len] = '\0';
+    std::remove(HOST_READY_MARKER);
+    pid_t pid = fork();
+    if (pid == 0) {
+        setenv(HOST_MODE_ENV, "1", 1);
+        execl(exePath, exePath, nullptr);
+        _exit(127);
+    }
+    if (pid > 0) {
+        hostPid_ = pid;
+        // The register test cases run immediately, so wait (bounded) for the host to
+        // finish registering the "foundation" notifier before any Register call.
+        for (int waitLoop = 0; waitLoop < 30; ++waitLoop) {
+            std::ifstream marker(HOST_READY_MARKER);
+            if (marker.good()) {
+                break;
+            }
+            sleep(1);
+        }
+    }
 }
 
 void UtdDynamicUpdateTest::TearDownTestCase()
 {
+    if (hostPid_ > 0) {
+        kill(hostPid_, SIGKILL);
+        waitpid(hostPid_, nullptr, 0);
+        hostPid_ = -1;
+    }
     auto tokenId = AccessTokenKit::GetHapTokenID(USER_ID, HAP_BUNDLE_NAME, 0);
     AccessTokenKit::DeleteToken(tokenId);
     tokenId = AccessTokenKit::GetHapTokenID(USER_ID, SYS_HAP_BUNDLE_NAME, 0);
@@ -64,10 +117,44 @@ void UtdDynamicUpdateTest::TearDownTestCase()
 
 void UtdDynamicUpdateTest::SetUp()
 {
+    if (getenv(HOST_MODE_ENV) != nullptr) {
+        // Companion host process: hold a "foundation" native token and keep serving the
+        // RegisterDynamicUtd/UnregisterDynamicUtd callbacks until the parent kills us.
+        SetNativeToken();
+        UtdClient::GetInstance();
+        std::ofstream marker(HOST_READY_MARKER);
+        for (;;) {
+            sleep(1);
+        }
+    }
 }
 
 void UtdDynamicUpdateTest::TearDown()
 {
+}
+
+void UtdDynamicUpdateTest::SetNativeToken()
+{
+    // Allocate a "foundation"-privileged native token locally (nativetoken_kit). Querying
+    // ATM with AccessTokenKit::GetNativeTokenId is silently denied (returns 0) on user
+    // builds. MANAGE_HAP_TOKENID is included because ATM's AllocHapToken also silently
+    // returns 0 unless the caller is privileged or holds that permission.
+    const char *perms[] = {
+        "ohos.permission.MANAGE_HAP_TOKENID",
+        "ohos.permission.MANAGE_DYNAMIC_UTD_TYPE",
+    };
+    NativeTokenInfoParams infoInstance = {
+        .dcapsNum = 0,
+        .permsNum = 2,
+        .aclsNum = 0,
+        .dcaps = nullptr,
+        .perms = perms,
+        .acls = nullptr,
+        .processName = "foundation",
+        .aplStr = "system_core",
+    };
+    SetSelfTokenID(GetAccessTokenId(&infoInstance));
+    AccesstokenKit::ReloadNativeTokenInfo();
 }
 
 void UtdDynamicUpdateTest::AllocHapToken1()
@@ -104,6 +191,10 @@ void UtdDynamicUpdateTest::AllocHapToken1()
             }
         }
     };
+    // Hold a native token carrying MANAGE_HAP_TOKENID while allocating, then install the
+    // HAP token. Device ATM grants AllocHapToken only to privileged callers or holders of
+    // MANAGE_HAP_TOKENID; without this key it silently returns tokenIDEx==0.
+    SetNativeToken();
     auto tokenID = AccessTokenKit::AllocHapToken(info, policy);
     SetSelfTokenID(tokenID.tokenIDEx);
 }
@@ -143,14 +234,17 @@ void UtdDynamicUpdateTest::AllocSysHapToken()
             }
         }
     };
+    SetNativeToken();
     auto tokenID = AccessTokenKit::AllocHapToken(info, policy);
     SetSelfTokenID(tokenID.tokenIDEx);
 }
 
 void UtdDynamicUpdateTest::AllocFoundationToken()
 {
-    auto tokenId = AccessTokenKit::GetNativeTokenId("foundation");
-    SetSelfTokenID(tokenId);
+    // Self-built "foundation" native token: AccesstokenKit::GetNativeTokenId("foundation")
+    // is silently denied (returns 0) on user builds, which would break the non-HAP identity
+    // required by InstallDynamicUtds/UninstallDynamicUtds.
+    SetNativeToken();
 }
 
 /**
