@@ -46,6 +46,9 @@ constexpr const int32_t USERID = 100;
 constexpr const char *SYS_HAP_BUNDLE_NAME = "com.example.mythread";
 constexpr const char *HOST_MODE_ENV = "UTD_CONCURRENT_TEST_HOST_MODE";
 constexpr const char *HOST_READY_MARKER = "/data/local/tmp/utd_concurrent_host_ready";
+constexpr const char *HOST_STOP_MARKER = "/data/local/tmp/utd_concurrent_host_stop";
+constexpr const int EXEC_FAILURE_EXIT_CODE = 127;
+constexpr const int HOST_READY_WAIT_TIMEOUT = 30;
 
 class UtdConcurrentUpdateTest : public testing::Test {
 public:
@@ -65,13 +68,14 @@ void UtdConcurrentUpdateTest::SetUp()
 {
     if (getenv(HOST_MODE_ENV) != nullptr) {
         // Companion host process: hold a "foundation" native token and keep serving the
-        // RegisterDynamicUtd/UnregisterDynamicUtd callbacks until the parent kills us.
+        // RegisterDynamicUtd/UnregisterDynamicUtd callbacks until the parent signals shutdown.
         SetNativeToken();
         UtdClient::GetInstance();
         std::ofstream marker(HOST_READY_MARKER);
-        for (;;) {
+        while (access(HOST_STOP_MARKER, F_OK) != 0) {
             sleep(1);
         }
+        _exit(0);
     }
 }
 
@@ -91,11 +95,12 @@ void UtdConcurrentUpdateTest::SetUpTestCase()
     }
     exePath[len] = '\0';
     std::remove(HOST_READY_MARKER);
+    std::remove(HOST_STOP_MARKER);
     pid_t pid = fork();
     if (pid == 0) {
         setenv(HOST_MODE_ENV, "1", 1);
         execl(exePath, exePath, nullptr);
-        _exit(127);
+        _exit(EXEC_FAILURE_EXIT_CODE);
     }
     if (pid > 0) {
         hostPid_ = pid;
@@ -105,9 +110,10 @@ void UtdConcurrentUpdateTest::SetUpTestCase()
 void UtdConcurrentUpdateTest::TearDownTestCase()
 {
     if (hostPid_ > 0) {
-        kill(hostPid_, SIGKILL);
+        std::ofstream stop(HOST_STOP_MARKER);
         waitpid(hostPid_, nullptr, 0);
         hostPid_ = -1;
+        std::remove(HOST_STOP_MARKER);
     }
 }
 
@@ -281,7 +287,7 @@ HWTEST_F(UtdConcurrentUpdateTest, MultiThreadUpdate002, TestSize.Level1)
     // Companion host process spawned in SetUpTestCase: before it finishes registering the
     // "foundation" notifier, registers would fail with "foundation notifier not found", so
     // wait (bounded) for its readiness marker.
-    for (int waitLoop = 0; waitLoop < 30; ++waitLoop) {
+    for (int waitLoop = 0; waitLoop < HOST_READY_WAIT_TIMEOUT; ++waitLoop) {
         std::ifstream marker(HOST_READY_MARKER);
         if (marker.good()) {
             break;
