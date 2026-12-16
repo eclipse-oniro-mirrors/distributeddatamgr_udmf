@@ -44,27 +44,27 @@ static const char* GetUdsStrValue(UdsObject* pThis, NdkStructId ndkStructId, con
 static int GetUdsUint8Value(UdsObject* pThis, const char* paramName, const char* paramNameLen, unsigned char** data,
     unsigned int* len)
 {
-    auto value = pThis->GetUdsValue<std::vector<uint8_t>>(paramName);
-    if (value == nullptr) {
+    std::lock_guard<std::mutex> lock(pThis->mutex);
+    auto &fields = pThis->obj->value_;
+    auto entry = fields.find(paramName);
+    if (entry == fields.end()) {
         return UDMF_ERR;
     }
-    auto lengthPtr = pThis->GetUdsValue<int>(paramNameLen);
-    int length;
-    if (lengthPtr == nullptr) {
-        if (value->size() > MAX_GENERAL_ENTRY_SIZE) {
-            LOG_ERROR(UDMF_CAPI, "length invalid. value'size = %{public}zu", value->size());
+    auto value = std::get_if<std::vector<uint8_t>>(&entry->second);
+    if (value == nullptr || value->size() > MAX_GENERAL_ENTRY_SIZE) {
+        return UDMF_ERR;
+    }
+    const auto actualSize = value->size();
+    auto lengthEntry = fields.find(paramNameLen);
+    if (lengthEntry != fields.end()) {
+        const auto *length = std::get_if<int>(&lengthEntry->second);
+        if (length == nullptr || *length < 0 || static_cast<size_t>(*length) != actualSize) {
+            LOG_ERROR(UDMF_CAPI, "Invalid byte array length.");
             return UDMF_ERR;
         }
-        length = static_cast<int>(value->size());
-    } else {
-        length = *lengthPtr;
-    }
-    if (length < 0 || length > MAX_GENERAL_ENTRY_SIZE) {
-        LOG_ERROR(UDMF_CAPI, "length invalid! length'size = %{public}d", length);
-        return UDMF_ERR;
     }
     *data = value->data();
-    *len = length;
+    *len = static_cast<unsigned int>(actualSize);
     return UDMF_E_OK;
 }
 

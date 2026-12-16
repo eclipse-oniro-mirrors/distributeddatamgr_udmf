@@ -1225,11 +1225,44 @@ HWTEST_F(UdsTest, OH_UdsContentForm_SetAndGetParm_001, TestSize.Level1)
     unsigned char *readAppIcon;
     unsigned int appIconLen = 0;
     result = OH_UdsContentForm_GetAppIcon(contentForm, &readAppIcon, &appIconLen);
-    ASSERT_EQ(5, thumbDataLen);
-    ASSERT_TRUE(CheckUnsignedChar(thumbData, readThumbData, thumbDataLen));
+    ASSERT_EQ(UDMF_E_OK, result);
+    ASSERT_EQ(sizeof(appIcon), appIconLen);
+    ASSERT_TRUE(CheckUnsignedChar(appIcon, readAppIcon, appIconLen));
 
     OH_UdsContentForm_Destroy(contentForm);
     LOG_INFO(UDMF_TEST, "OH_UdsContentForm_SetAndGetParm_001 end.");
+}
+
+/**
+ * @tc.name: OH_UdsContentForm_GetAppIcon_001
+ * @tc.desc: Reject inconsistent icon lengths and use the actual size when the length is absent.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UdsTest, OH_UdsContentForm_GetAppIcon_001, TestSize.Level1)
+{
+    auto contentForm = OH_UdsContentForm_Create();
+    ASSERT_NE(contentForm, nullptr);
+    unsigned char appIcon[] = {0, 1, 2, 3, 4, 5, 6, 7};
+    EXPECT_EQ(UDMF_E_OK, OH_UdsContentForm_SetAppIcon(contentForm, appIcon, sizeof(appIcon)));
+
+    for (int declaredLen : {8192, 4, -1}) {
+        unsigned char *data = nullptr;
+        unsigned int len = 0;
+        contentForm->obj->value_[APP_ICON_LENGTH] = declaredLen;
+        EXPECT_EQ(UDMF_ERR, OH_UdsContentForm_GetAppIcon(contentForm, &data, &len));
+        EXPECT_EQ(nullptr, data);
+        EXPECT_EQ(0u, len);
+    }
+
+    unsigned char *data = nullptr;
+    unsigned int len = 0;
+    contentForm->obj->value_[APP_ICON_LENGTH] = std::string("8");
+    EXPECT_EQ(UDMF_ERR, OH_UdsContentForm_GetAppIcon(contentForm, &data, &len));
+    contentForm->obj->value_.erase(APP_ICON_LENGTH);
+    EXPECT_EQ(UDMF_E_OK, OH_UdsContentForm_GetAppIcon(contentForm, &data, &len));
+    EXPECT_EQ(sizeof(appIcon), len);
+    EXPECT_NE(nullptr, data);
+    OH_UdsContentForm_Destroy(contentForm);
 }
 
 /**
