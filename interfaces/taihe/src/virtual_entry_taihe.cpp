@@ -45,41 +45,6 @@ constexpr size_t MAX_VIRTUAL_ENTRY_ID_BYTES = 1024;
 constexpr int32_t PROVIDER_BLOCK_BYTES = 5 * 1024 * 1024;
 constexpr char UNIFORM_DATA_STRUCT_NAMESPACE[] = "@ohos.data.uniformDataStruct.uniformDataStruct";
 
-class ScopedAniEnv final {
-public:
-    explicit ScopedAniEnv(ani_vm *vm) : vm_(vm)
-    {
-        if (vm_ == nullptr) {
-            return;
-        }
-        if (vm_->GetEnv(ANI_VERSION_1, &env_) == ANI_OK) {
-            return;
-        }
-        ani_options options{ 0, nullptr };
-        attached_ = vm_->AttachCurrentThread(&options, ANI_VERSION_1, &env_) == ANI_OK;
-        if (!attached_) {
-            env_ = nullptr;
-        }
-    }
-
-    ~ScopedAniEnv()
-    {
-        if (attached_ && vm_ != nullptr) {
-            vm_->DetachCurrentThread();
-        }
-    }
-
-    ani_env *Get() const
-    {
-        return env_;
-    }
-
-private:
-    ani_vm *vm_ = nullptr;
-    ani_env *env_ = nullptr;
-    bool attached_ = false;
-};
-
 bool GetProperty(ani_env *env, ani_object object, const char *name, ani_ref &value)
 {
     return env->Object_GetPropertyByName_Ref(object, name, &value) == ANI_OK;

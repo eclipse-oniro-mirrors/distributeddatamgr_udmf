@@ -59,7 +59,7 @@ static int GetUdsUint8Value(UdsObject* pThis, const char* paramName, const char*
     } else {
         length = *lengthPtr;
     }
-    if (length < 0 || length > MAX_GENERAL_ENTRY_SIZE) {
+    if (length < 0 || length > MAX_GENERAL_ENTRY_SIZE || static_cast<size_t>(length) != value->size()) {
         LOG_ERROR(UDMF_CAPI, "length invalid! length'size = %{public}d", length);
         return UDMF_ERR;
     }

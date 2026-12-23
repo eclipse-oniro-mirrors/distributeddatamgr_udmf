@@ -23,6 +23,41 @@
 
 namespace OHOS {
 namespace UDMF {
+class ScopedAniEnv final {
+public:
+    explicit ScopedAniEnv(ani_vm *vm) : vm_(vm)
+    {
+        if (vm_ == nullptr) {
+            return;
+        }
+        if (vm_->GetEnv(ANI_VERSION_1, &env_) == ANI_OK) {
+            return;
+        }
+        ani_options options{ 0, nullptr };
+        attached_ = vm_->AttachCurrentThread(&options, ANI_VERSION_1, &env_) == ANI_OK;
+        if (!attached_) {
+            env_ = nullptr;
+        }
+    }
+
+    ~ScopedAniEnv()
+    {
+        if (attached_ && vm_ != nullptr) {
+            vm_->DetachCurrentThread();
+        }
+    }
+
+    ani_env *Get() const
+    {
+        return env_;
+    }
+
+private:
+    ani_vm *vm_ = nullptr;
+    ani_env *env_ = nullptr;
+    bool attached_ = false;
+};
+
 static constexpr int MAX_RECURSIVE = 20;
 enum ObjectType : int32_t {
     OBJ_UNDEFINED = 0,

@@ -246,7 +246,6 @@ ohos_unittest("CopyFileTest") {
     "${udmf_framework_path}/common/test/unittest/mock/file_copy_manager_mock.cpp",
     "${udmf_framework_path}/innerkitsimpl/client/udmf_async_client.cpp",
     "${udmf_framework_path}/innerkitsimpl/client/udmf_client.cpp",
-    "${udmf_framework_path}/innerkitsimpl/common/progress_queue.cpp",
     "${udmf_framework_path}/innerkitsimpl/common/unified_meta.cpp",
     "${udmf_framework_path}/innerkitsimpl/convert/udmf_conversion.cpp",
     "${udmf_framework_path}/innerkitsimpl/data/unified_data.cpp",

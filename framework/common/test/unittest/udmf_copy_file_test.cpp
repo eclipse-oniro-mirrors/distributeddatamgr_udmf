@@ -15,11 +15,15 @@
 #define LOG_TAG "CopyFileTest"
 
 #include <unistd.h>
+#include <chrono>
+#include <future>
 #include <gtest/gtest.h>
 #include <string>
 
+#include "file_copy_manager_mock.h"
 #include "logger.h"
 #include "udmf_copy_file.h"
+#include "udmf_async_client.h"
 
 using namespace testing::ext;
 using namespace OHOS::UDMF;
@@ -64,16 +68,16 @@ HWTEST_F(CopyFileTest, GetInstance, TestSize.Level1)
 
 /**
 * @tc.name: Copy001
-* @tc.desc: Copy Should Return Canceled When ProgressQueue Is Cancel
+* @tc.desc: Copy returns canceled for a canceled request
 * @tc.type: FUNC
 */
 HWTEST_F(CopyFileTest, Copy001, TestSize.Level1)
 {
-    auto asyncHelper = std::make_shared<AsyncHelper>();
-    asyncHelper->progressQueue.Cancel();
-    ASSERT_TRUE(asyncHelper->progressQueue.IsCancel());
+    auto request = std::make_shared<UdmfAsyncClient::Request>(GetDataParams {});
+    request->canceled = true;
+    ASSERT_TRUE(request->canceled.load());
 
-    auto result = UdmfCopyFile::GetInstance().Copy(asyncHelper);
+    auto result = UdmfCopyFile::GetInstance().Copy(request);
     ASSERT_EQ(result, E_COPY_CANCELED);
 }
 
@@ -87,12 +91,12 @@ HWTEST_F(CopyFileTest, Copy002, TestSize.Level1)
     std::string srcUri = "test_src.txt";
     std::string destUri = "test_dest.txt";
     auto record = std::make_shared<UnifiedRecord>();
-    auto asyncHelper = std::make_shared<AsyncHelper>();
-    UdmfCopyFile::CopyContext context(asyncHelper);
+    auto request = std::make_shared<UdmfAsyncClient::Request>(GetDataParams {});
+    UdmfCopyFile::CopyContext context(request);
 
     bool result = UdmfCopyFile::GetInstance().CopyFile(srcUri, destUri, record, context);
     EXPECT_TRUE(result);
-    EXPECT_EQ(context.status->load(), E_OK);
+    EXPECT_EQ(context.status, E_OK);
 }
 
 /**
@@ -140,7 +144,7 @@ HWTEST_F(CopyFileTest, GetFileName002, TestSize.Level1)
 HWTEST_F(CopyFileTest, HandleRecord001, TestSize.Level1)
 {
     auto record = std::make_shared<UnifiedRecord>();
-    auto helper = std::make_shared<AsyncHelper>();
+    auto helper = std::make_shared<UdmfAsyncClient::Request>(GetDataParams {});
     UdmfCopyFile::CopyContext context(helper);
     bool result = UdmfCopyFile::GetInstance().HandleRecord(record, context);
     ASSERT_TRUE(result);
@@ -155,7 +159,7 @@ HWTEST_F(CopyFileTest, HandleRecord001, TestSize.Level1)
 HWTEST_F(CopyFileTest, HandleRecord002, TestSize.Level1)
 {
     auto record = nullptr;
-    auto helper = std::make_shared<AsyncHelper>();
+    auto helper = std::make_shared<UdmfAsyncClient::Request>(GetDataParams {});
     UdmfCopyFile::CopyContext context(helper);
     bool result = UdmfCopyFile::GetInstance().HandleRecord(record, context);
     ASSERT_FALSE(result);
@@ -168,16 +172,119 @@ HWTEST_F(CopyFileTest, HandleRecord002, TestSize.Level1)
 */
 HWTEST_F(CopyFileTest, HandleProgress001, TestSize.Level1)
 {
-    auto asyncHelper = std::make_shared<AsyncHelper>();
-    asyncHelper->progressListener = [](ProgressInfo progressInfo, std::shared_ptr<UnifiedData> data) {};
-    asyncHelper->progressQueue.Cancel();
-    UdmfCopyFile::CopyContext context(asyncHelper);
+    auto request = std::make_shared<UdmfAsyncClient::Request>(GetDataParams {});
+    request->progressListener = [](ProgressInfo progressInfo, std::shared_ptr<UnifiedData> data) {};
+    request->canceled = true;
+    UdmfCopyFile::CopyContext context(request);
     std::string srcUri = "test_src.txt";
     std::string destUri = "test_dest.txt";
     uint64_t processSize = 100;
     
-    UdmfCopyFile::GetInstance().HandleProgress(srcUri, destUri, context, processSize);
-    EXPECT_TRUE(context.asyncHelper->progressQueue.IsCancel());
+    UdmfCopyFile::FileProgress progress(context);
+    UdmfCopyFile::HandleProgress(srcUri, destUri, progress, processSize, processSize);
+    ASSERT_TRUE(progress.cancel.valid());
+    UdmfCopyFile::HandleProgress(srcUri, destUri, progress, processSize, processSize + 1);
+    EXPECT_EQ(progress.fileSize, processSize);
+    EXPECT_TRUE(context.request->canceled.load());
+}
+
+HWTEST_F(CopyFileTest, HandleProgress_ZeroTotalSize, TestSize.Level1)
+{
+    auto helper = std::make_shared<UdmfAsyncClient::Request>(GetDataParams {});
+    std::vector<int32_t> updates;
+    helper->progressListener = [&updates](ProgressInfo info, auto) { updates.push_back(info.progress); };
+    UdmfCopyFile::CopyContext context(helper);
+    context.totalSize = 0;
+    UdmfCopyFile::FileProgress progress(context);
+    UdmfCopyFile::HandleProgress("", "", progress, 0, 0);
+    UdmfCopyFile::HandleProgress("", "", progress, 1, 0);
+    EXPECT_EQ(updates, (std::vector<int32_t> { 20, 99 }));
+}
+
+HWTEST_F(CopyFileTest, FinishWaitsForInFlightListenerAndRejectsLateProgress, TestSize.Level1)
+{
+    auto helper = std::make_shared<UdmfAsyncClient::Request>(GetDataParams {});
+    UdmfCopyFile::CopyContext context(helper);
+    UdmfCopyFile::FileProgress progress(context);
+    std::promise<void> entered;
+    std::promise<void> resume;
+    auto ready = entered.get_future();
+    auto release = resume.get_future().share();
+    int count = 0;
+    helper->progressListener = [&count, &entered, release](auto, auto) {
+        ++count;
+        entered.set_value();
+        release.wait();
+    };
+    auto callback = std::async(std::launch::async, [&progress] {
+        UdmfCopyFile::HandleProgress("", "", progress, 1, 2);
+    });
+    if (ready.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+        resume.set_value();
+        FAIL() << "Listener did not start";
+    }
+    auto finish = std::async(std::launch::async, [&progress] { return progress.Finish(E_OK); });
+    EXPECT_EQ(finish.wait_for(std::chrono::milliseconds(50)), std::future_status::timeout);
+    resume.set_value();
+    callback.get();
+    EXPECT_EQ(finish.get(), E_OK);
+    UdmfCopyFile::HandleProgress("", "", progress, 2, 2);
+    EXPECT_EQ(count, 1);
+    EXPECT_EQ(progress.fileSize, 2u);
+}
+
+HWTEST_F(CopyFileTest, CancelWithoutProgress_StopsCurrentCopyOnce, TestSize.Level1)
+{
+    auto &client = UdmfAsyncClient::GetInstance();
+    GetDataParams params {};
+    params.query.key = "udmf://drag/com.test.copy/cancel";
+    auto request = std::make_shared<UdmfAsyncClient::Request>(params);
+    {
+        std::lock_guard<std::mutex> lock(client.mutex_);
+        request->state = UdmfAsyncClient::State::COPYING;
+        ASSERT_TRUE(client.requests_.emplace(params.query.key, request).second);
+    }
+    std::promise<void> canceled;
+    auto done = canceled.get_future();
+    std::atomic<int> count = 0;
+    g_onCancel = [&count, &canceled] {
+        if (++count == 1) {
+            canceled.set_value();
+        }
+    };
+    g_onCopy = [&client, &params, &done] {
+        EXPECT_EQ(client.Cancel(params.query.key), E_OK);
+        EXPECT_EQ(client.Cancel(params.query.key), E_OK);
+        EXPECT_EQ(done.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+        return 204; // DFS canceled.
+    };
+    UdmfCopyFile::CopyContext context(request);
+    EXPECT_FALSE(UdmfCopyFile::GetInstance().CopyFile("src", "dst", std::make_shared<UnifiedRecord>(), context));
+    EXPECT_EQ(context.status, E_COPY_CANCELED);
+    EXPECT_EQ(count.load(), 1);
+    g_onCopy = nullptr;
+    g_onCancel = nullptr;
+    std::lock_guard<std::mutex> lock(client.mutex_);
+    client.requests_.erase(params.query.key);
+}
+
+HWTEST_F(CopyFileTest, FinishCopy_UsesCopyResultWhenCancelReturnsLate, TestSize.Level1)
+{
+    auto helper = std::make_shared<UdmfAsyncClient::Request>(GetDataParams {});
+    UdmfCopyFile::CopyContext context(helper);
+    constexpr int32_t dfsCanceled = 204;
+    for (int32_t cancelResult : { 0, 1 }) {
+        for (int32_t copyResult : { 0, 1, dfsCanceled }) {
+            UdmfCopyFile::FileProgress progress(context);
+            std::promise<int32_t> cancel;
+            progress.cancel = cancel.get_future();
+            cancel.set_value(cancelResult);
+            auto expected = copyResult == 0 ? E_OK : E_COPY_FILE_FAILED;
+            EXPECT_EQ(progress.Finish(copyResult), copyResult == dfsCanceled ? E_COPY_CANCELED : expected);
+            EXPECT_FALSE(progress.active);
+            EXPECT_FALSE(progress.cancel.valid());
+        }
+    }
 }
 
 /**
@@ -190,8 +297,8 @@ HWTEST_F(CopyFileTest, CopyFileWithProgress001, TestSize.Level1)
     std::string srcUri = "test_src.txt";
     std::string destUri = "test_dest.txt";
     auto record = std::make_shared<UnifiedRecord>();
-    auto asyncHelper = std::make_shared<AsyncHelper>();
-    UdmfCopyFile::CopyContext context(asyncHelper);
+    auto request = std::make_shared<UdmfAsyncClient::Request>(GetDataParams {});
+    UdmfCopyFile::CopyContext context(request);
     
     bool result = UdmfCopyFile::GetInstance().CopyFile(srcUri, destUri, record, context);
     EXPECT_TRUE(result);
@@ -228,9 +335,9 @@ HWTEST_F(CopyFileTest, IsRemote002, TestSize.Level1)
 */
 HWTEST_F(CopyFileTest, CopyCanceled001, TestSize.Level1)
 {
-    auto asyncHelper = std::make_shared<AsyncHelper>();
-    asyncHelper->progressQueue.Cancel();
-    auto result = UdmfCopyFile::GetInstance().Copy(asyncHelper);
+    auto request = std::make_shared<UdmfAsyncClient::Request>(GetDataParams {});
+    request->canceled = true;
+    auto result = UdmfCopyFile::GetInstance().Copy(request);
     ASSERT_EQ(result, E_COPY_CANCELED);
 }
 } // OHOS::Test

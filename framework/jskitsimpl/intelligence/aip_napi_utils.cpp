@@ -18,8 +18,9 @@
 #include <dlfcn.h>
 #include <memory>
 
-#include "js_ability.h"
 #include "aip_log.h"
+#include "aip_napi_error.h"
+#include "i_aip_core_manager_impl.h"
 
 #undef LOG_TAG
 #define LOG_TAG "AipNapiUtils"
@@ -27,7 +28,7 @@
 namespace OHOS {
 namespace DataIntelligence {
 namespace {
-using namespace OHOS::AppDataMgrJsKit;
+constexpr int32_t ERR_OK = 0;
 static constexpr uint32_t MAX_VALUE_LENGTH = 1024 * 1024 * 8; // the max length of all kand of out string value
 static constexpr uint8_t CONFIG_LENGTH_1 = 2;
 static constexpr uint32_t MAX_STR_PARAM_LEN = 512;
@@ -37,6 +38,124 @@ struct OperatorInfo {
     int32_t operatorEnum;
 };
 } // namespace
+
+static std::shared_ptr<IAipCoreManager> CreateEmbeddingManager()
+{
+    AipCoreManagerHandle handle;
+    if (!AipNapiUtils::LoadAlgoLibrary("/system/lib64/platformsdk/libaip_core.z.so", handle)) {
+        AIP_HILOGE("LoadAlgoLibrary failed");
+    }
+    if (handle.pAipManager != nullptr) {
+        // Destroy the library-owned object before unloading its code, after the last worker releases it.
+        return { handle.pAipManager, [handle](IAipCoreManager *) mutable {
+            AipNapiUtils::UnLoadAlgoLibrary(handle);
+        } };
+    }
+    if (handle.handle != nullptr) {
+        AipNapiUtils::UnLoadAlgoLibrary(handle);
+    }
+    return std::make_shared<IAipCoreManagerImpl>();
+}
+
+napi_value AipNapiUtils::InitEmbeddingClass(napi_env env, napi_value exports, const EmbeddingConstructorInfo &info,
+    EmbeddingContexts &contexts, void (*cleanup)(void *))
+{
+    napi_value constructor = nullptr;
+    napi_status status = napi_define_class(env, info.className.c_str(), NAPI_AUTO_LENGTH, info.constructor, nullptr,
+        info.propertyCount, info.property, &constructor);
+    if (status != napi_ok) {
+        AIP_HILOGE("define class fail");
+        return nullptr;
+    }
+
+    if (!InitEmbedding(env, constructor, contexts, cleanup)) {
+        return nullptr;
+    }
+
+    napi_value global = nullptr;
+    status = napi_get_global(env, &global);
+    if (status != napi_ok) {
+        AIP_HILOGE("create global fail");
+        return nullptr;
+    }
+
+    status = napi_set_named_property(env, global, info.className.c_str(), constructor);
+    if (status != napi_ok) {
+        AIP_HILOGE("Init::set global named property fail");
+        return nullptr;
+    }
+
+    status = napi_define_properties(env, exports, info.staticPropertyCount, info.staticProperty);
+    if (status != napi_ok) {
+        AIP_HILOGE("define properties fail");
+        return nullptr;
+    }
+    return exports;
+}
+
+std::shared_ptr<IAipCoreManager> AipNapiUtils::GetManager(napi_env env, const EmbeddingContexts &contexts)
+{
+    auto it = contexts.find(env);
+    return it == contexts.end() ? nullptr : it->second.manager;
+}
+
+void AipNapiUtils::CompleteGetModel(napi_env env, napi_deferred deferred, int32_t ret,
+    const EmbeddingContexts &contexts)
+{
+    napi_value result = nullptr;
+    if (ret == ERR_OK) {
+        napi_value constructor = nullptr;
+        auto it = contexts.find(env);
+        if (it != contexts.end() && napi_get_reference_value(env, it->second.constructor, &constructor) == napi_ok &&
+            napi_new_instance(env, constructor, 0, nullptr, &result) == napi_ok) {
+            if (napi_resolve_deferred(env, deferred, result) != napi_ok) {
+                AIP_HILOGE("napi_resolve_deferred failed");
+            }
+            return;
+        }
+    }
+    auto error = ret == DEVICE_EXCEPTION ? DEVICE_EXCEPTION : INNER_ERROR;
+    ThrowIntelligenceErrByPromise(env, error, "Get embedding model failed", result);
+    napi_reject_deferred(env, deferred, result);
+}
+
+bool AipNapiUtils::InitEmbedding(napi_env env, napi_value constructor, EmbeddingContexts &contexts,
+    void (*cleanup)(void *))
+{
+    napi_ref ref = nullptr;
+    if (napi_create_reference(env, constructor, 1, &ref) != napi_ok) {
+        AIP_HILOGE("create reference fail");
+        return false;
+    }
+    auto it = contexts.find(env);
+    if (it != contexts.end()) {
+        napi_delete_reference(env, it->second.constructor);
+        it->second.constructor = ref;
+        return true;
+    }
+    // NativeEngine indexes cleanup hooks by their data pointer, even across modules.
+    auto &context = contexts[env];
+    context.env = env;
+    context.constructor = ref;
+    if (napi_add_env_cleanup_hook(env, cleanup, &context) != napi_ok) {
+        contexts.erase(env);
+        napi_delete_reference(env, ref);
+        AIP_HILOGE("register embedding cleanup failed");
+        return false;
+    }
+    context.manager = CreateEmbeddingManager();
+    return true;
+}
+
+void AipNapiUtils::CleanupEmbedding(void *data, EmbeddingContexts &contexts)
+{
+    auto env = static_cast<EmbeddingContext *>(data)->env;
+    auto it = contexts.find(env);
+    if (it != contexts.end()) {
+        napi_delete_reference(env, it->second.constructor);
+        contexts.erase(it);
+    }
+}
 
 bool AipNapiUtils::LoadAlgoLibrary(const std::string &libraryName, AipCoreManagerHandle &aipMgrHandler)
 {
@@ -93,29 +212,6 @@ bool AipNapiUtils::UnLoadAlgoLibrary(AipCoreManagerHandle &aipMgrHandler)
     aipMgrHandler.Clear();
     AIP_HILOGD("Exit");
     return true;
-}
-
-IAipCoreManager *AipNapiUtils::GetAlgoObj(AipCoreManagerHandle &aipMgrHandler)
-{
-    AIP_HILOGD("Enter");
-    if (aipMgrHandler.handle == nullptr) {
-        AIP_HILOGE("handle is nullptr");
-        return nullptr;
-    }
-
-    if (aipMgrHandler.pAipManager != nullptr) {
-        AIP_HILOGD("pAipManager already exists");
-        return aipMgrHandler.pAipManager;
-    }
-
-    if (aipMgrHandler.create == nullptr) {
-        AIP_HILOGE("create is nullptr");
-        return nullptr;
-    }
-
-    aipMgrHandler.pAipManager = aipMgrHandler.create();
-    AIP_HILOGD("Exit");
-    return aipMgrHandler.pAipManager;
 }
 
 bool AipNapiUtils::ValidateArgsType(napi_env env, napi_value *args, size_t argc,

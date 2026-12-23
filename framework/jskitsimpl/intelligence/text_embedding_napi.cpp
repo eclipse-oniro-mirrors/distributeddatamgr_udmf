@@ -15,13 +15,12 @@
 
 #include "text_embedding_napi.h"
 
-#include <dlfcn.h>
+#include <utility>
 
 #include "aip_log.h"
 #include "aip_napi_error.h"
 #include "aip_napi_utils.h"
 #include "histogram_wrapper.h"
-#include "i_aip_core_manager_impl.h"
 
 #undef LOG_TAG
 #define LOG_TAG "TextEmbeddingNapi"
@@ -44,25 +43,11 @@ static constexpr uint32_t MAX_STR_PARAM_LEN = 512;
 static const std::string CLASS_NAME = "TextEmbedding";
 const std::vector<std::string> EXPECTED_SPLITTEXT_ARG_TYPES = { "string", "object" };
 const std::vector<std::string> EXPECTED_GET_TEXT_MODEL_ARG_TYPES = { "object" };
-const std::string AIP_MANAGER_PATH = "/system/lib64/platformsdk/libaip_core.z.so";
+thread_local EmbeddingContexts g_contexts;
 } // namespace
-AipCoreManagerHandle TextEmbeddingNapi::textAipCoreMgrHandle_{};
-thread_local napi_ref TextEmbeddingNapi::sConstructor_ = nullptr;
-IAipCoreManager *TextEmbeddingNapi::textAipCoreManager_ = nullptr;
-
-struct LoadCallbackData {
-    napi_async_work asyncWork;
-    napi_deferred deferred;
-    int32_t ret;
-};
-
-struct ReleaseCallbackData {
-    napi_async_work asyncWork;
-    napi_deferred deferred;
-    int32_t ret;
-};
 
 struct TextStringCallbackData {
+    std::shared_ptr<IAipCoreManager> manager;
     napi_async_work asyncWork;
     napi_deferred deferred;
     std::string strArg;
@@ -71,6 +56,7 @@ struct TextStringCallbackData {
 };
 
 struct TextArrayCallbackData {
+    std::shared_ptr<IAipCoreManager> manager;
     napi_async_work asyncWork;
     napi_deferred deferred;
     std::vector<std::string> text;
@@ -80,6 +66,7 @@ struct TextArrayCallbackData {
 
 
 struct SplitTextCallbackData {
+    std::shared_ptr<IAipCoreManager> manager;
     napi_async_work asyncWork;
     napi_deferred deferred;
     std::string strArg;
@@ -89,62 +76,9 @@ struct SplitTextCallbackData {
     std::vector<std::string> ret;
 };
 
-struct TextEmbeddingConstructorInfo {
-    std::string className;
-    napi_ref *classRef;
-    napi_callback constructor;
-    const napi_property_descriptor *property;
-    size_t propertyCount;
-    const napi_property_descriptor *staticProperty;
-    size_t staticPropertyCount;
-};
-
 TextEmbeddingNapi::TextEmbeddingNapi() : env_(nullptr) {}
 
-TextEmbeddingNapi::~TextEmbeddingNapi()
-{
-    AIP_HILOGI("Enter");
-    AipNapiUtils::UnLoadAlgoLibrary(textAipCoreMgrHandle_);
-    delete textAipCoreManager_;
-    textAipCoreManager_ = nullptr;
-}
-
-static napi_value StartInit(napi_env env, napi_value exports, struct TextEmbeddingConstructorInfo info)
-{
-    napi_value constructor = nullptr;
-    napi_status status = napi_define_class(env, info.className.c_str(), NAPI_AUTO_LENGTH, info.constructor, nullptr,
-        info.propertyCount, info.property, &constructor);
-    if (status != napi_ok) {
-        AIP_HILOGE("define class fail");
-        return nullptr;
-    }
-
-    status = napi_create_reference(env, constructor, NUM_1, info.classRef);
-    if (status != napi_ok) {
-        AIP_HILOGE("create reference fail");
-        return nullptr;
-    }
-
-    napi_value global = nullptr;
-    status = napi_get_global(env, &global);
-    if (status != napi_ok) {
-        AIP_HILOGE("create global fail");
-        return nullptr;
-    }
-
-    status = napi_set_named_property(env, global, info.className.c_str(), constructor);
-    if (status != napi_ok) {
-        AIP_HILOGE("Init::set global named property fail");
-        return nullptr;
-    }
-
-    status = napi_define_properties(env, exports, info.staticPropertyCount, info.staticProperty);
-    if (status != napi_ok) {
-        AIP_HILOGE("define properties fail");
-        return nullptr;
-    }
-    return exports;
-}
+TextEmbeddingNapi::~TextEmbeddingNapi() = default;
 
 napi_status TextEmbeddingNapi::CreateNetworkPolicy(napi_env env, napi_value exports)
 {
@@ -177,18 +111,6 @@ napi_status TextEmbeddingNapi::CreateModelVersion(napi_env env, napi_value expor
 napi_value TextEmbeddingNapi::Init(napi_env env, napi_value exports)
 {
     AIP_HILOGD("Enter");
-    if (!AipNapiUtils::LoadAlgoLibrary(AIP_MANAGER_PATH, textAipCoreMgrHandle_)) {
-        AIP_HILOGE("LoadAlgoLibrary failed");
-    }
-    if (textAipCoreMgrHandle_.pAipManager != nullptr) {
-        textAipCoreManager_ = AipNapiUtils::GetAlgoObj(textAipCoreMgrHandle_);
-    } else {
-        textAipCoreManager_ = new (std::nothrow) IAipCoreManagerImpl();
-    }
-    if (textAipCoreManager_ == nullptr) {
-        AIP_HILOGE("GetAlgoObj failed");
-        return nullptr;
-    }
     napi_property_descriptor properties[] = {
         DECLARE_NAPI_FUNCTION("loadModel", LoadModel),
         DECLARE_NAPI_FUNCTION("releaseModel", ReleaseModel),
@@ -209,19 +131,17 @@ napi_value TextEmbeddingNapi::Init(napi_env env, napi_value exports)
         AIP_HILOGE("Failed create networkPolicy");
         return nullptr;
     }
-    struct TextEmbeddingConstructorInfo info = {
+    EmbeddingConstructorInfo info = {
         .className = CLASS_NAME,
-        .classRef = &sConstructor_,
         .constructor = TextConstructor,
         .property = properties,
         .propertyCount = sizeof(properties) / sizeof(properties[NUM_0]),
         .staticProperty = static_prop,
         .staticPropertyCount = sizeof(static_prop) / sizeof(static_prop[NUM_0]),
     };
-    if (StartInit(env, exports, info)) {
-        return nullptr;
-    }
-    return exports;
+    return AipNapiUtils::InitEmbeddingClass(env, exports, info, g_contexts, [](void *data) {
+        AipNapiUtils::CleanupEmbedding(data, g_contexts);
+    });
 }
 
 napi_value TextEmbeddingNapi::TextConstructor(napi_env env, napi_callback_info info)
@@ -251,35 +171,34 @@ napi_value TextEmbeddingNapi::TextConstructor(napi_env env, napi_callback_info i
 
 void TextEmbeddingNapi::Destructor(napi_env env, void *nativeObject, void *finalize)
 {
-    AIP_HILOGD("TextEmbeddingNapi, Destructor");
+    delete static_cast<TextEmbeddingNapi *>(nativeObject);
 }
 
 napi_value TextEmbeddingNapi::GetTextEmbeddingModel(napi_env env, napi_callback_info info)
 {
     HISTOGRAM_BOOLEAN("Udmf.APICall.TextEmbedding.getTextEmbeddingModel", true);
-    AIP_HILOGE("Enter");
     size_t argc = ARG_1;
     napi_value args[ARG_1] = { nullptr };
-    napi_value jsThis = nullptr;
 
-    napi_status status = napi_get_cb_info(env, info, &argc, args, &jsThis, nullptr);
-    if (status != napi_ok) {
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok) {
         ThrowIntelligenceErr(env, PARAM_EXCEPTION, "napi_get_cb_info failed");
         return nullptr;
     }
 
-    if (!AipNapiUtils::ValidateArgsType(env, args, argc, EXPECTED_GET_TEXT_MODEL_ARG_TYPES)) {
-        ThrowIntelligenceErr(env, PARAM_EXCEPTION, "ValidateArgsType failed");
-        return nullptr;
-    }
-
     ModelConfigData textModelConfig {};
-    if (!ParseModelConfig(env, args, argc, &textModelConfig)) {
-        ThrowIntelligenceErr(env, PARAM_EXCEPTION, "ParseModelConfig failed");
+    if (!AipNapiUtils::ValidateArgsType(env, args, argc, EXPECTED_GET_TEXT_MODEL_ARG_TYPES) ||
+        !ParseModelConfig(env, args, argc, &textModelConfig)) {
+        ThrowIntelligenceErr(env, PARAM_EXCEPTION, "Invalid model configuration");
         return nullptr;
     }
 
+    auto manager = AipNapiUtils::GetManager(env, g_contexts);
+    if (manager == nullptr) {
+        ThrowIntelligenceErr(env, INNER_ERROR, "Embedding manager unavailable");
+        return nullptr;
+    }
     auto asyncGetTextEmbeddingModelData = new (std::nothrow) AsyncGetTextEmbeddingModelData{
+        .manager = std::move(manager),
         .asyncWork = nullptr,
         .deferred = nullptr,
         .config = textModelConfig,
@@ -287,20 +206,16 @@ napi_value TextEmbeddingNapi::GetTextEmbeddingModel(napi_env env, napi_callback_
         .ret = INNER_ERROR,
     };
     if (asyncGetTextEmbeddingModelData == nullptr) {
-        AIP_HILOGE("new asyncGetTextEmbeddingModelData error.");
         ThrowIntelligenceErr(env, INNER_ERROR, "new asyncGetTextEmbeddingModelData failed");
         return nullptr;
     }
 
     napi_value promise = nullptr;
-    napi_deferred deferred = nullptr;
-    status = napi_create_promise(env, &deferred, &promise);
-    if (status != napi_ok) {
+    if (napi_create_promise(env, &asyncGetTextEmbeddingModelData->deferred, &promise) != napi_ok) {
         ThrowIntelligenceErr(env, PARAM_EXCEPTION, "create promise failed");
         delete asyncGetTextEmbeddingModelData;
         return nullptr;
     }
-    asyncGetTextEmbeddingModelData->deferred = deferred;
 
     if (!CreateAsyncTextModelExecution(env, asyncGetTextEmbeddingModelData)) {
         ThrowIntelligenceErr(env, PARAM_EXCEPTION, "create AsyncTextModelExecution failed");
@@ -535,13 +450,13 @@ void TextEmbeddingNapi::GetTextEmbeddingModelExecutionCB(napi_env env, void *dat
 {
     AIP_HILOGD("Enter");
     AsyncGetTextEmbeddingModelData *modelData = static_cast<AsyncGetTextEmbeddingModelData *>(data);
-    if (textAipCoreManager_ == nullptr) {
+    if (modelData->manager == nullptr) {
         AIP_HILOGE("pAipManager is nullptr");
         modelData->ret = INNER_ERROR;
         return;
     }
     auto config = modelData->config;
-    int32_t result = textAipCoreManager_->InitTextModel(config);
+    int32_t result = modelData->manager->InitTextModel(config);
     modelData->ret = result;
     AIP_HILOGD("Exit");
 }
@@ -550,43 +465,7 @@ void TextEmbeddingNapi::GetTextEmbeddingModelCompleteCB(napi_env env, napi_statu
 {
     AIP_HILOGD("Enter");
     AsyncGetTextEmbeddingModelData *modelData = static_cast<AsyncGetTextEmbeddingModelData *>(data);
-    auto ret = modelData->ret;
-    napi_value result = nullptr;
-    napi_value constructor = nullptr;
-    if (ret != ERR_OK) {
-        if (ret == DEVICE_EXCEPTION) {
-            ThrowIntelligenceErrByPromise(env, DEVICE_EXCEPTION, "GetTextEmbeddingModelCompleteCB failed", result);
-        } else {
-            ThrowIntelligenceErrByPromise(env, INNER_ERROR, "GetTextEmbeddingModelCompleteCB failed", result);
-        }
-        napi_reject_deferred(env, modelData->deferred, result);
-    } else {
-        status = napi_get_reference_value(env, sConstructor_, &constructor);
-        if (status != napi_ok) {
-            AIP_HILOGE("napi_get_reference_value failed");
-            ThrowIntelligenceErrByPromise(env, INNER_ERROR, "napi_get_reference_value failed", result);
-            napi_reject_deferred(env, modelData->deferred, result);
-            napi_delete_async_work(env, modelData->asyncWork);
-            delete modelData;
-            return;
-        }
-
-        status = napi_new_instance(env, constructor, 0, nullptr, &result);
-        if (status != napi_ok) {
-            AIP_HILOGE("napi_new_instance failed");
-            ThrowIntelligenceErrByPromise(env, INNER_ERROR, "napi_new_instance failed", result);
-            napi_reject_deferred(env, modelData->deferred, result);
-            napi_delete_async_work(env, modelData->asyncWork);
-            delete modelData;
-            return;
-        }
-
-        status = napi_resolve_deferred(env, modelData->deferred, result);
-        if (status != napi_ok) {
-            AIP_HILOGE(" napi_resolve_deferred failed");
-        }
-    }
-
+    AipNapiUtils::CompleteGetModel(env, modelData->deferred, modelData->ret, g_contexts);
     status = napi_delete_async_work(env, modelData->asyncWork);
     if (status != napi_ok) {
         AIP_HILOGE("napi_delete_async_work failed");
@@ -625,12 +504,12 @@ void TextEmbeddingNapi::GetSupportedCloudModelExecutionCB(napi_env env, void *da
 {
     AIP_HILOGD("Enter");
     AsyncGetSupportedCloudModelData *modelData = static_cast<AsyncGetSupportedCloudModelData *>(data);
-    if (textAipCoreManager_ == nullptr) {
+    if (modelData->manager == nullptr) {
         AIP_HILOGE("pAipManager is nullptr");
         modelData->ret = INNER_ERROR;
         return;
     }
-    modelData->ret = textAipCoreManager_->GetSupportedCloudModel(modelData->results);
+    modelData->ret = modelData->manager->GetSupportedCloudModel(modelData->results);
     AIP_HILOGD("Exit");
 }
 
@@ -697,6 +576,11 @@ napi_value TextEmbeddingNapi::GetSupportedCloudModel(napi_env env, napi_callback
         return nullptr;
     }
 
+    auto manager = AipNapiUtils::GetManager(env, g_contexts);
+    if (manager == nullptr) {
+        ThrowIntelligenceErr(env, INNER_ERROR, "Embedding manager unavailable");
+        return nullptr;
+    }
     napi_value promise = nullptr;
     napi_deferred deferred = nullptr;
     status = napi_create_promise(env, &deferred, &promise);
@@ -706,6 +590,7 @@ napi_value TextEmbeddingNapi::GetSupportedCloudModel(napi_env env, napi_callback
     }
 
     auto asyncData = new (std::nothrow) AsyncGetSupportedCloudModelData{
+        .manager = std::move(manager),
         .asyncWork = nullptr,
         .deferred = deferred,
         .results = {},
@@ -764,6 +649,11 @@ napi_value TextEmbeddingNapi::SplitText(napi_env env, napi_callback_info info)
     AIP_HILOGD("string strArg: %{public}d", configSize);
     AIP_HILOGD("string strArg: %{public}f", configOverlap);
 
+    auto manager = AipNapiUtils::GetManager(env, g_contexts);
+    if (manager == nullptr) {
+        ThrowIntelligenceErr(env, INNER_ERROR, "Embedding manager unavailable");
+        return nullptr;
+    }
     napi_value promise = nullptr;
     napi_deferred deferred = nullptr;
     status = napi_create_promise(env, &deferred, &promise);
@@ -772,7 +662,7 @@ napi_value TextEmbeddingNapi::SplitText(napi_env env, napi_callback_info info)
         return nullptr;
     }
 
-    if (!textAipCoreManager_->CheckDeviceType()) {
+    if (!manager->CheckDeviceType()) {
         napi_value value = nullptr;
         ThrowIntelligenceErrByPromise(env, DEVICE_EXCEPTION, "SplitText failed", value);
         napi_reject_deferred(env, deferred, value);
@@ -783,7 +673,7 @@ napi_value TextEmbeddingNapi::SplitText(napi_env env, napi_callback_info info)
         return nullptr;
     }
 
-    if (!SplitTextAsyncExecution(env, deferred, strArg, configSize, configOverlap)) {
+    if (!SplitTextAsyncExecution(env, deferred, strArg, configSize, configOverlap, std::move(manager))) {
         ThrowIntelligenceErr(env, PARAM_EXCEPTION, "create split text async execution failed");
         return nullptr;
     }
@@ -792,10 +682,11 @@ napi_value TextEmbeddingNapi::SplitText(napi_env env, napi_callback_info info)
 }
 
 bool TextEmbeddingNapi::SplitTextAsyncExecution(napi_env env, napi_deferred deferred, std::string strArg,
-    int32_t configSize, double configOverlap)
+    int32_t configSize, double configOverlap, std::shared_ptr<IAipCoreManager> manager)
 {
     AIP_HILOGD("Enter");
     auto splitTextCallbackData = new (std::nothrow) SplitTextCallbackData{
+        .manager = std::move(manager),
         .asyncWork = nullptr,
         .deferred = deferred,
         .strArg = strArg,
@@ -841,7 +732,8 @@ void TextEmbeddingNapi::SplitTextExecuteCB(napi_env env, void *data)
     int32_t configSize = splitTextCallbackData->configSize;
     double configOverlap = splitTextCallbackData->configOverlap;
     std::vector<std::string> result;
-    int32_t ret = textAipCoreManager_->SplitText(strArg, configSize, static_cast<float>(configOverlap), result);
+    int32_t ret = splitTextCallbackData->manager->SplitText(
+        strArg, configSize, static_cast<float>(configOverlap), result);
     if (ret != ERR_OK) {
         AIP_HILOGE("SplitText failed");
         result = {};
@@ -968,7 +860,12 @@ napi_value TextEmbeddingNapi::StringType(napi_env env, napi_value args, napi_val
 bool TextEmbeddingNapi::GetEmbeddingStringAsyncExecution(napi_env env, napi_deferred deferred, std::string strArg)
 {
     AIP_HILOGD("Enter");
+    auto manager = AipNapiUtils::GetManager(env, g_contexts);
+    if (manager == nullptr) {
+        return false;
+    }
     auto textStringCallbackData = new (std::nothrow) TextStringCallbackData{
+        .manager = std::move(manager),
         .asyncWork = nullptr,
         .deferred = deferred,
         .strArg = strArg,
@@ -1010,7 +907,7 @@ void TextEmbeddingNapi::GetEmbeddingStringExecuteCB(napi_env env, void *data)
     TextStringCallbackData *textStringCallbackData = static_cast<TextStringCallbackData *>(data);
     std::string strArg = textStringCallbackData->strArg;
     std::vector<float> result;
-    int32_t ret = textAipCoreManager_->GetTextEmbedding(strArg, result);
+    int32_t ret = textStringCallbackData->manager->GetTextEmbedding(strArg, result);
     textStringCallbackData->ret = result;
     textStringCallbackData->dataRet = ret;
     AIP_HILOGD("Exit");
@@ -1118,7 +1015,12 @@ bool TextEmbeddingNapi::GetEmbeddingArrayAsyncExecution(napi_env env, napi_defer
     std::vector<std::string> text)
 {
     AIP_HILOGD("Enter");
+    auto manager = AipNapiUtils::GetManager(env, g_contexts);
+    if (manager == nullptr) {
+        return false;
+    }
     auto textArrayCallbackData = new (std::nothrow) TextArrayCallbackData{
+        .manager = std::move(manager),
         .asyncWork = nullptr,
         .deferred = deferred,
         .text = text,
@@ -1161,7 +1063,7 @@ void TextEmbeddingNapi::GetEmbeddingArrayExecuteCB(napi_env env, void *data)
     TextArrayCallbackData *textArrayCallbackData = static_cast<TextArrayCallbackData *>(data);
     auto text = textArrayCallbackData->text;
     std::vector<std::vector<float>> result;
-    int32_t ret = textAipCoreManager_->GetTextEmbedding(text, result);
+    int32_t ret = textArrayCallbackData->manager->GetTextEmbedding(text, result);
     textArrayCallbackData->ret = result;
     textArrayCallbackData->dataRet = ret;
 }
@@ -1255,7 +1157,12 @@ napi_value TextEmbeddingNapi::LoadModel(napi_env env, napi_callback_info info)
 bool TextEmbeddingNapi::LoadAsyncExecution(napi_env env, napi_deferred deferred)
 {
     AIP_HILOGD("Enter");
-    auto loadCallbackData = new (std::nothrow) LoadCallbackData{
+    auto manager = AipNapiUtils::GetManager(env, g_contexts);
+    if (manager == nullptr) {
+        return false;
+    }
+    auto loadCallbackData = new (std::nothrow) ModelCallbackData{
+        .manager = std::move(manager),
         .asyncWork = nullptr,
         .deferred = deferred,
     };
@@ -1293,8 +1200,8 @@ bool TextEmbeddingNapi::LoadAsyncExecution(napi_env env, napi_deferred deferred)
 void TextEmbeddingNapi::LoadExecuteCB(napi_env env, void *data)
 {
     AIP_HILOGD("Enter");
-    LoadCallbackData *loadCallbackData = static_cast<LoadCallbackData *>(data);
-    auto ret = textAipCoreManager_->LoadTextModel();
+    ModelCallbackData *loadCallbackData = static_cast<ModelCallbackData *>(data);
+    auto ret = loadCallbackData->manager->LoadTextModel();
     loadCallbackData->ret = ret;
     AIP_HILOGD("Exit");
 }
@@ -1302,7 +1209,7 @@ void TextEmbeddingNapi::LoadExecuteCB(napi_env env, void *data)
 void TextEmbeddingNapi::LoadCompleteCB(napi_env env, napi_status status, void *data)
 {
     AIP_HILOGD("Enter");
-    LoadCallbackData *loadCallbackData = static_cast<LoadCallbackData *>(data);
+    ModelCallbackData *loadCallbackData = static_cast<ModelCallbackData *>(data);
     napi_value value = nullptr;
     auto ret = loadCallbackData->ret;
     if (ret != ERR_OK) {
@@ -1370,7 +1277,12 @@ napi_value TextEmbeddingNapi::ReleaseModel(napi_env env, napi_callback_info info
 bool TextEmbeddingNapi::ReleaseAsyncExecution(napi_env env, napi_deferred deferred)
 {
     AIP_HILOGD("Enter");
-    auto releaseCallbackData = new (std::nothrow) ReleaseCallbackData{
+    auto manager = AipNapiUtils::GetManager(env, g_contexts);
+    if (manager == nullptr) {
+        return false;
+    }
+    auto releaseCallbackData = new (std::nothrow) ModelCallbackData{
+        .manager = std::move(manager),
         .asyncWork = nullptr,
         .deferred = deferred,
     };
@@ -1407,8 +1319,8 @@ bool TextEmbeddingNapi::ReleaseAsyncExecution(napi_env env, napi_deferred deferr
 void TextEmbeddingNapi::ReleaseExecuteCB(napi_env env, void *data)
 {
     AIP_HILOGD("Enter");
-    ReleaseCallbackData *releaseCallbackData = static_cast<ReleaseCallbackData *>(data);
-    auto ret = textAipCoreManager_->ReleaseTextModel();
+    ModelCallbackData *releaseCallbackData = static_cast<ModelCallbackData *>(data);
+    auto ret = releaseCallbackData->manager->ReleaseTextModel();
     releaseCallbackData->ret = ret;
     AIP_HILOGD("Exit");
 }
@@ -1416,7 +1328,7 @@ void TextEmbeddingNapi::ReleaseExecuteCB(napi_env env, void *data)
 void TextEmbeddingNapi::ReleaseCompleteCB(napi_env env, napi_status status, void *data)
 {
     AIP_HILOGD("Enter");
-    ReleaseCallbackData *releaseCallbackData = static_cast<ReleaseCallbackData *>(data);
+    ModelCallbackData *releaseCallbackData = static_cast<ModelCallbackData *>(data);
     napi_value value = nullptr;
     auto ret = releaseCallbackData->ret;
     if (ret != ERR_OK) {
