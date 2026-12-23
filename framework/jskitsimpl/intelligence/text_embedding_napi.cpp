@@ -177,25 +177,18 @@ void TextEmbeddingNapi::Destructor(napi_env env, void *nativeObject, void *final
 napi_value TextEmbeddingNapi::GetTextEmbeddingModel(napi_env env, napi_callback_info info)
 {
     HISTOGRAM_BOOLEAN("Udmf.APICall.TextEmbedding.getTextEmbeddingModel", true);
-    AIP_HILOGE("Enter");
     size_t argc = ARG_1;
     napi_value args[ARG_1] = { nullptr };
-    napi_value jsThis = nullptr;
 
-    napi_status status = napi_get_cb_info(env, info, &argc, args, &jsThis, nullptr);
-    if (status != napi_ok) {
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok) {
         ThrowIntelligenceErr(env, PARAM_EXCEPTION, "napi_get_cb_info failed");
         return nullptr;
     }
 
-    if (!AipNapiUtils::ValidateArgsType(env, args, argc, EXPECTED_GET_TEXT_MODEL_ARG_TYPES)) {
-        ThrowIntelligenceErr(env, PARAM_EXCEPTION, "ValidateArgsType failed");
-        return nullptr;
-    }
-
     ModelConfigData textModelConfig {};
-    if (!ParseModelConfig(env, args, argc, &textModelConfig)) {
-        ThrowIntelligenceErr(env, PARAM_EXCEPTION, "ParseModelConfig failed");
+    if (!AipNapiUtils::ValidateArgsType(env, args, argc, EXPECTED_GET_TEXT_MODEL_ARG_TYPES) ||
+        !ParseModelConfig(env, args, argc, &textModelConfig)) {
+        ThrowIntelligenceErr(env, PARAM_EXCEPTION, "Invalid model configuration");
         return nullptr;
     }
 
@@ -213,20 +206,16 @@ napi_value TextEmbeddingNapi::GetTextEmbeddingModel(napi_env env, napi_callback_
         .ret = INNER_ERROR,
     };
     if (asyncGetTextEmbeddingModelData == nullptr) {
-        AIP_HILOGE("new asyncGetTextEmbeddingModelData error.");
         ThrowIntelligenceErr(env, INNER_ERROR, "new asyncGetTextEmbeddingModelData failed");
         return nullptr;
     }
 
     napi_value promise = nullptr;
-    napi_deferred deferred = nullptr;
-    status = napi_create_promise(env, &deferred, &promise);
-    if (status != napi_ok) {
+    if (napi_create_promise(env, &asyncGetTextEmbeddingModelData->deferred, &promise) != napi_ok) {
         ThrowIntelligenceErr(env, PARAM_EXCEPTION, "create promise failed");
         delete asyncGetTextEmbeddingModelData;
         return nullptr;
     }
-    asyncGetTextEmbeddingModelData->deferred = deferred;
 
     if (!CreateAsyncTextModelExecution(env, asyncGetTextEmbeddingModelData)) {
         ThrowIntelligenceErr(env, PARAM_EXCEPTION, "create AsyncTextModelExecution failed");

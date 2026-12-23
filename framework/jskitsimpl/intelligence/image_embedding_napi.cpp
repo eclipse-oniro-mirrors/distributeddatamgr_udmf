@@ -112,28 +112,18 @@ void ImageEmbeddingNapi::Destructor(napi_env env, void *nativeObject, void *fina
 napi_value ImageEmbeddingNapi::GetImageEmbeddingModel(napi_env env, napi_callback_info info)
 {
     HISTOGRAM_BOOLEAN("Udmf.APICall.ImageEmbedding.getImageEmbeddingModel", true);
-    AIP_HILOGE("Enter");
     size_t argc = ARG_1;
     napi_value args[ARG_1] = { nullptr };
-    napi_value jsThis = nullptr;
 
-    napi_status status = napi_get_cb_info(env, info, &argc, args, &jsThis, nullptr);
-    if (status != napi_ok) {
-        AIP_HILOGE("napi_get_cb_info failed");
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok) {
         ThrowIntelligenceErr(env, INNER_ERROR, "napi_get_cb_info failed.");
         return nullptr;
     }
 
-    if (!AipNapiUtils::ValidateArgsType(env, args, argc, EXPECTED_GET_IMG_MODEL_ARG_TYPES)) {
-        AIP_HILOGE("ValidateArgsType failed");
-        ThrowIntelligenceErr(env, PARAM_EXCEPTION, "wrong params type.");
-        return nullptr;
-    }
-
-    ModelConfigData imgModelConfig;
-    if (!ParseModelConfig(env, args, argc, &imgModelConfig)) {
-        AIP_HILOGE("ParseModelConfig failed");
-        ThrowIntelligenceErr(env, PARAM_EXCEPTION, "wrong params type.");
+    ModelConfigData imgModelConfig {};
+    if (!AipNapiUtils::ValidateArgsType(env, args, argc, EXPECTED_GET_IMG_MODEL_ARG_TYPES) ||
+        !ParseModelConfig(env, args, argc, &imgModelConfig)) {
+        ThrowIntelligenceErr(env, PARAM_EXCEPTION, "Invalid model configuration");
         return nullptr;
     }
 
@@ -144,9 +134,7 @@ napi_value ImageEmbeddingNapi::GetImageEmbeddingModel(napi_env env, napi_callbac
     }
     napi_value promise = nullptr;
     napi_deferred deferred = nullptr;
-    status = napi_create_promise(env, &deferred, &promise);
-    if (status != napi_ok) {
-        AIP_HILOGE("create promise failed");
+    if (napi_create_promise(env, &deferred, &promise) != napi_ok) {
         ThrowIntelligenceErr(env, INNER_ERROR, "create promise failed");
         return nullptr;
     }
@@ -158,14 +146,12 @@ napi_value ImageEmbeddingNapi::GetImageEmbeddingModel(napi_env env, napi_callbac
         .config = imgModelConfig,
     };
     if (asyncGetImgEmbeddingModelData == nullptr) {
-        AIP_HILOGE("new asyncGetImgEmbeddingModelData error.");
         ThrowIntelligenceErr(env, INNER_ERROR, "new asyncGetImgEmbeddingModelData failed");
         return nullptr;
     }
 
     if (!CreateAsyncImgModelExecution(env, asyncGetImgEmbeddingModelData)) {
-        AIP_HILOGE("create AsyncTextModelExecution failed");
-        ThrowIntelligenceErr(env, INNER_ERROR, "create AsyncTextModelExecution failed");
+        ThrowIntelligenceErr(env, INNER_ERROR, "create AsyncImgModelExecution failed");
         delete asyncGetImgEmbeddingModelData;
         return nullptr;
     }
