@@ -15,7 +15,7 @@
 
 #include "image_embedding_napi.h"
 
-#include <dlfcn.h>
+#include <utility>
 
 #include "aip_log.h"
 #include "aip_napi_error.h"
@@ -36,31 +36,8 @@ static constexpr uint8_t BASIC_MODEL = 0;
 static const std::string CLASS_NAME = "ImageEmbedding";
 const std::vector<std::string> EXPECTED_GET_ARG_TYPES = { "string" };
 const std::vector<std::string> EXPECTED_GET_IMG_MODEL_ARG_TYPES = { "object" };
-thread_local std::map<napi_env, EmbeddingContext> contexts;
+thread_local EmbeddingContexts g_contexts;
 } // namespace
-
-struct ImageEmbeddingConstructorInfo {
-    std::string className;
-    napi_callback constructor;
-    const napi_property_descriptor *property;
-    size_t propertyCount;
-    const napi_property_descriptor *staticProperty;
-    size_t staticPropertyCount;
-};
-
-struct LoadCallbackData {
-    std::shared_ptr<IAipCoreManager> manager;
-    napi_async_work asyncWork;
-    napi_deferred deferred;
-    int32_t ret;
-};
-
-struct ReleaseCallbackData {
-    std::shared_ptr<IAipCoreManager> manager;
-    napi_async_work asyncWork;
-    napi_deferred deferred;
-    int32_t ret;
-};
 
 struct ImageCallbackData {
     std::shared_ptr<IAipCoreManager> manager;
@@ -75,43 +52,6 @@ ImageEmbeddingNapi::ImageEmbeddingNapi() : env_(nullptr) {}
 
 ImageEmbeddingNapi::~ImageEmbeddingNapi() = default;
 
-static napi_value StartInit(napi_env env, napi_value exports, struct ImageEmbeddingConstructorInfo info)
-{
-    napi_value constructor = nullptr;
-    napi_status status = napi_define_class(env, info.className.c_str(), NAPI_AUTO_LENGTH, info.constructor, nullptr,
-        info.propertyCount, info.property, &constructor);
-    if (status != napi_ok) {
-        AIP_HILOGE("define class fail");
-        return nullptr;
-    }
-
-    if (!AipNapiUtils::InitEmbedding(env, constructor, contexts, [](void *data) {
-        AipNapiUtils::CleanupEmbedding(data, contexts);
-    })) {
-        return nullptr;
-    }
-
-    napi_value global = nullptr;
-    status = napi_get_global(env, &global);
-    if (status != napi_ok) {
-        AIP_HILOGE("create global fail");
-        return nullptr;
-    }
-
-    status = napi_set_named_property(env, global, info.className.c_str(), constructor);
-    if (status != napi_ok) {
-        AIP_HILOGE("Init::set global named property fail");
-        return nullptr;
-    }
-
-    status = napi_define_properties(env, exports, info.staticPropertyCount, info.staticProperty);
-    if (status != napi_ok) {
-        AIP_HILOGE("define properties fail");
-        return nullptr;
-    }
-    return exports;
-}
-
 napi_value ImageEmbeddingNapi::Init(napi_env env, napi_value exports)
 {
     AIP_HILOGD("Enter");
@@ -125,7 +65,7 @@ napi_value ImageEmbeddingNapi::Init(napi_env env, napi_value exports)
         DECLARE_NAPI_STATIC_FUNCTION("getImageEmbeddingModel", GetImageEmbeddingModel),
     };
 
-    struct ImageEmbeddingConstructorInfo info = {
+    EmbeddingConstructorInfo info = {
         .className = CLASS_NAME,
         .constructor = Constructor,
         .property = properties,
@@ -134,7 +74,9 @@ napi_value ImageEmbeddingNapi::Init(napi_env env, napi_value exports)
         .staticPropertyCount = sizeof(static_prop) / sizeof(static_prop[NUM_0]),
     };
 
-    return StartInit(env, exports, info);
+    return AipNapiUtils::InitEmbeddingClass(env, exports, info, g_contexts, [](void *data) {
+        AipNapiUtils::CleanupEmbedding(data, g_contexts);
+    });
 }
 
 napi_value ImageEmbeddingNapi::Constructor(napi_env env, napi_callback_info info)
@@ -164,7 +106,7 @@ napi_value ImageEmbeddingNapi::Constructor(napi_env env, napi_callback_info info
 
 void ImageEmbeddingNapi::Destructor(napi_env env, void *nativeObject, void *finalize)
 {
-    AIP_HILOGD("TextEmbeddingNapi, Destructor");
+    delete static_cast<ImageEmbeddingNapi *>(nativeObject);
 }
 
 napi_value ImageEmbeddingNapi::GetImageEmbeddingModel(napi_env env, napi_callback_info info)
@@ -195,6 +137,11 @@ napi_value ImageEmbeddingNapi::GetImageEmbeddingModel(napi_env env, napi_callbac
         return nullptr;
     }
 
+    auto manager = AipNapiUtils::GetManager(env, g_contexts);
+    if (manager == nullptr) {
+        ThrowIntelligenceErr(env, INNER_ERROR, "Embedding manager unavailable");
+        return nullptr;
+    }
     napi_value promise = nullptr;
     napi_deferred deferred = nullptr;
     status = napi_create_promise(env, &deferred, &promise);
@@ -205,7 +152,7 @@ napi_value ImageEmbeddingNapi::GetImageEmbeddingModel(napi_env env, napi_callbac
     }
 
     auto asyncGetImgEmbeddingModelData = new (std::nothrow) AsyncGetImageEmbeddingModelData{
-        .manager = contexts.at(env).manager,
+        .manager = std::move(manager),
         .asyncWork = nullptr,
         .deferred = deferred,
         .config = imgModelConfig,
@@ -306,6 +253,7 @@ bool ImageEmbeddingNapi::CreateAsyncImgModelExecution(napi_env env, AsyncGetImag
     status = napi_queue_async_work_with_qos(env, asyncModelData->asyncWork, napi_qos_default);
     if (status != napi_ok) {
         AIP_HILOGE("napi_queue_async_work_with_qos failed");
+        napi_delete_async_work(env, asyncModelData->asyncWork);
         return false;
     }
     return true;
@@ -328,45 +276,7 @@ void ImageEmbeddingNapi::GetImgEmbeddingModelCompleteCB(napi_env env, napi_statu
 {
     AIP_HILOGD("Enter");
     AsyncGetImageEmbeddingModelData *modelData = static_cast<AsyncGetImageEmbeddingModelData *>(data);
-    auto ret = modelData->ret;
-    napi_value result = nullptr;
-    if (ret != ERR_OK) {
-        if (ret == DEVICE_EXCEPTION) {
-            ThrowIntelligenceErrByPromise(env, DEVICE_EXCEPTION, "GetImgEmbeddingModelCompleteCB failed", result);
-        } else {
-            ThrowIntelligenceErrByPromise(env, INNER_ERROR, "GetImgEmbeddingModelCompleteCB failed", result);
-        }
-        napi_reject_deferred(env, modelData->deferred, result);
-    } else {
-        napi_value constructor = nullptr;
-        auto it = contexts.find(env);
-        status = it == contexts.end() ? napi_invalid_arg : napi_get_reference_value(env, it->second.constructor,
-            &constructor);
-        if (status != napi_ok) {
-            AIP_HILOGE("napi_get_reference_value failed");
-            ThrowIntelligenceErrByPromise(env, INNER_ERROR, "napi_get_reference_value failed", result);
-            napi_reject_deferred(env, modelData->deferred, result);
-            napi_delete_async_work(env, modelData->asyncWork);
-            delete modelData;
-            return;
-        }
-
-        status = napi_new_instance(env, constructor, 0, nullptr, &result);
-        if (status != napi_ok) {
-            AIP_HILOGE("napi_new_instance failed");
-            ThrowIntelligenceErrByPromise(env, INNER_ERROR, "napi_new_instance failed", result);
-            napi_reject_deferred(env, modelData->deferred, result);
-            napi_delete_async_work(env, modelData->asyncWork);
-            delete modelData;
-            return;
-        }
-
-        status = napi_resolve_deferred(env, modelData->deferred, result);
-        if (status != napi_ok) {
-            AIP_HILOGE(" napi_resolve_deferred failed");
-        }
-    }
-
+    AipNapiUtils::CompleteGetModel(env, modelData->deferred, modelData->ret, g_contexts);
     status = napi_delete_async_work(env, modelData->asyncWork);
     if (status != napi_ok) {
         AIP_HILOGE("napi_delete_async_work failed");
@@ -418,8 +328,12 @@ napi_value ImageEmbeddingNapi::GetEmbedding(napi_env env, napi_callback_info inf
 bool ImageEmbeddingNapi::GetEmbeddingAsyncExecution(napi_env env, napi_deferred deferred, std::string strArg)
 {
     AIP_HILOGD("Enter");
+    auto manager = AipNapiUtils::GetManager(env, g_contexts);
+    if (manager == nullptr) {
+        return false;
+    }
     auto imageCallbackData = new (std::nothrow) ImageCallbackData{
-        .manager = contexts.at(env).manager,
+        .manager = std::move(manager),
         .asyncWork = nullptr,
         .deferred = deferred,
         .strArg = strArg,
@@ -545,8 +459,12 @@ napi_value ImageEmbeddingNapi::LoadModel(napi_env env, napi_callback_info info)
 bool ImageEmbeddingNapi::LoadAsyncExecution(napi_env env, napi_deferred deferred)
 {
     AIP_HILOGD("Enter");
-    auto loadCallbackData = new (std::nothrow) LoadCallbackData{
-        .manager = contexts.at(env).manager,
+    auto manager = AipNapiUtils::GetManager(env, g_contexts);
+    if (manager == nullptr) {
+        return false;
+    }
+    auto loadCallbackData = new (std::nothrow) ModelCallbackData{
+        .manager = std::move(manager),
         .asyncWork = nullptr,
         .deferred = deferred,
     };
@@ -585,7 +503,7 @@ bool ImageEmbeddingNapi::LoadAsyncExecution(napi_env env, napi_deferred deferred
 void ImageEmbeddingNapi::LoadExecuteCB(napi_env env, void *data)
 {
     AIP_HILOGD("Enter");
-    LoadCallbackData *loadCallbackData = static_cast<LoadCallbackData *>(data);
+    ModelCallbackData *loadCallbackData = static_cast<ModelCallbackData *>(data);
     auto ret = loadCallbackData->manager->LoadImageModel();
     loadCallbackData->ret = ret;
     AIP_HILOGD("Exit");
@@ -594,7 +512,7 @@ void ImageEmbeddingNapi::LoadExecuteCB(napi_env env, void *data)
 void ImageEmbeddingNapi::LoadCompleteCB(napi_env env, napi_status status, void *data)
 {
     AIP_HILOGD("Enter");
-    LoadCallbackData *loadCallbackData = static_cast<LoadCallbackData *>(data);
+    ModelCallbackData *loadCallbackData = static_cast<ModelCallbackData *>(data);
     napi_value value = nullptr;
     auto ret = loadCallbackData->ret;
     if (ret != ERR_OK) {
@@ -661,8 +579,12 @@ napi_value ImageEmbeddingNapi::ReleaseModel(napi_env env, napi_callback_info inf
 bool ImageEmbeddingNapi::ReleaseAsyncExecution(napi_env env, napi_deferred deferred)
 {
     AIP_HILOGD("Enter");
-    auto releaseCallbackData = new (std::nothrow) ReleaseCallbackData{
-        .manager = contexts.at(env).manager,
+    auto manager = AipNapiUtils::GetManager(env, g_contexts);
+    if (manager == nullptr) {
+        return false;
+    }
+    auto releaseCallbackData = new (std::nothrow) ModelCallbackData{
+        .manager = std::move(manager),
         .asyncWork = nullptr,
         .deferred = deferred,
     };
@@ -699,7 +621,7 @@ bool ImageEmbeddingNapi::ReleaseAsyncExecution(napi_env env, napi_deferred defer
 void ImageEmbeddingNapi::ReleaseExecuteCB(napi_env env, void *data)
 {
     AIP_HILOGD("Enter");
-    ReleaseCallbackData *releaseCallbackData = static_cast<ReleaseCallbackData *>(data);
+    ModelCallbackData *releaseCallbackData = static_cast<ModelCallbackData *>(data);
     auto ret = releaseCallbackData->manager->ReleaseImageModel();
     releaseCallbackData->ret = ret;
     AIP_HILOGD("Exit");
@@ -708,7 +630,7 @@ void ImageEmbeddingNapi::ReleaseExecuteCB(napi_env env, void *data)
 void ImageEmbeddingNapi::ReleaseCompleteCB(napi_env env, napi_status status, void *data)
 {
     AIP_HILOGD("Enter");
-    ReleaseCallbackData *releaseCallbackData = static_cast<ReleaseCallbackData *>(data);
+    ModelCallbackData *releaseCallbackData = static_cast<ModelCallbackData *>(data);
     napi_value value = nullptr;
     auto ret = releaseCallbackData->ret;
     if (ret != ERR_OK) {
