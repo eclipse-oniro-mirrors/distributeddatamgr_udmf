@@ -16,11 +16,10 @@
 #ifndef ASYNC_TASK_PARAMS_H
 #define ASYNC_TASK_PARAMS_H
 
-#include <map>
-#include <mutex>
+#include <functional>
+#include <memory>
 #include <string>
 
-#include "progress_queue.h"
 #include "unified_types.h"
 #include "unified_data.h"
 
@@ -39,31 +38,11 @@ using ProgressListener = std::function<void(ProgressInfo progressInfo, std::shar
 
 struct GetDataParams {
 public:
-    FileConflictOptions fileConflictOptions;
-    ProgressIndicator progressIndicator;
+    FileConflictOptions fileConflictOptions = FileConflictOptions::OVERWRITE;
+    ProgressIndicator progressIndicator = ProgressIndicator::NONE;
     ProgressListener progressListener;
     std::string destUri;
     QueryOption query;
-    DataLoadInfo acceptableInfo;
-};
-
-struct AsyncHelper {
-    uint32_t sycnRetryTime = 0;
-    int32_t lastProgress = 0;
-    ProgressIndicator progressIndicator;
-#ifndef IOS_PLATFORM
-    uint64_t invokeHapTask = 0;
-    uint64_t getDataTask = 0;
-    uint64_t progressTask = 0;
-#endif
-    ProgressListener progressListener;
-    FileConflictOptions fileConflictOptions;
-    std::string businessUdKey;
-    std::string processKey;
-    std::string cancelKey;
-    std::string destUri;
-    std::shared_ptr<UnifiedData> data = std::make_shared<UnifiedData>();
-    ProgressQueue progressQueue;
     DataLoadInfo acceptableInfo;
 };
 

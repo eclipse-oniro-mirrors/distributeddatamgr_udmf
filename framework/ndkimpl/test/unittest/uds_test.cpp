@@ -1256,8 +1256,9 @@ HWTEST_F(UdsTest, OH_UdsContentForm_GetAppIcon_001, TestSize.Level1)
 
     unsigned char *data = nullptr;
     unsigned int len = 0;
-    contentForm->obj->value_[APP_ICON_LENGTH] = std::string("8");
-    EXPECT_EQ(UDMF_ERR, OH_UdsContentForm_GetAppIcon(contentForm, &data, &len));
+    contentForm->obj->value_[APP_ICON_LENGTH] = std::string("4");
+    EXPECT_EQ(UDMF_E_OK, OH_UdsContentForm_GetAppIcon(contentForm, &data, &len));
+    EXPECT_EQ(sizeof(appIcon), len);
     contentForm->obj->value_.erase(APP_ICON_LENGTH);
     EXPECT_EQ(UDMF_E_OK, OH_UdsContentForm_GetAppIcon(contentForm, &data, &len));
     EXPECT_EQ(sizeof(appIcon), len);

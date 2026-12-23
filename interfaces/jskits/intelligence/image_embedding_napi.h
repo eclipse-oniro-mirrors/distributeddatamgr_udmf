@@ -16,6 +16,7 @@
 #ifndef IMAGE_EMBEDDING_NAPI_H
 #define IMAGE_EMBEDDING_NAPI_H
 
+#include <memory>
 #include <uv.h>
 #include <refbase.h>
 
@@ -39,6 +40,7 @@ public:
     static void Destructor(napi_env env, void *nativeObject, void *finalize);
 
     struct AsyncGetImageEmbeddingModelData {
+        std::shared_ptr<IAipCoreManager> manager;
         napi_async_work asyncWork;
         napi_deferred deferred;
         ModelConfigData config;
@@ -61,9 +63,6 @@ private:
     static void GetEmbeddingExecuteCB(napi_env env, void *data);
     static void GetEmbeddingCompleteCB(napi_env env, napi_status status, void *data);
     napi_env env_;
-    static thread_local napi_ref sConstructor_;
-    static AipCoreManagerHandle imgAipCoreMgrHandle_;
-    static IAipCoreManager *imageAipCoreManager_;
 };
 } // namespace DataIntelligence
 } // namespace OHOS

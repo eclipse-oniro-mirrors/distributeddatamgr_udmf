@@ -16,6 +16,8 @@
 #ifndef OHOS_PROGRESS_CALLBACK_H
 #define OHOS_PROGRESS_CALLBACK_H
 
+#include <functional>
+#include <utility>
 #include <iremote_broker.h>
 #include <iremote_stub.h>
 
@@ -34,7 +36,10 @@ public:
 
 class ProgressSignalCallback : public ProgressSignalStub {
 public:
+    explicit ProgressSignalCallback(std::function<void()> cancel) : cancel_(std::move(cancel)) {}
     void HandleProgressSignalValue(MessageParcel &data) override;
+private:
+    const std::function<void()> cancel_;
 };
 } // namespace UDMF
 } // namespace OHOS

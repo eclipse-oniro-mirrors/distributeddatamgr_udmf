@@ -18,6 +18,7 @@
 #include <dlfcn.h>
 #include <memory>
 
+#include "i_aip_core_manager_impl.h"
 #include "js_ability.h"
 #include "aip_log.h"
 
@@ -37,6 +38,62 @@ struct OperatorInfo {
     int32_t operatorEnum;
 };
 } // namespace
+
+static std::shared_ptr<IAipCoreManager> CreateEmbeddingManager()
+{
+    AipCoreManagerHandle handle;
+    if (!AipNapiUtils::LoadAlgoLibrary("/system/lib64/platformsdk/libaip_core.z.so", handle)) {
+        AIP_HILOGE("LoadAlgoLibrary failed");
+    }
+    if (handle.pAipManager != nullptr) {
+        // Destroy the library-owned object before unloading its code, after the last worker releases it.
+        return { handle.pAipManager, [handle](IAipCoreManager *) mutable {
+            AipNapiUtils::UnLoadAlgoLibrary(handle);
+        } };
+    }
+    if (handle.handle != nullptr) {
+        AipNapiUtils::UnLoadAlgoLibrary(handle);
+    }
+    return std::make_shared<IAipCoreManagerImpl>();
+}
+
+bool AipNapiUtils::InitEmbedding(napi_env env, napi_value constructor, std::map<napi_env, EmbeddingContext> &contexts,
+    void (*cleanup)(void *))
+{
+    napi_ref ref = nullptr;
+    if (napi_create_reference(env, constructor, 1, &ref) != napi_ok) {
+        AIP_HILOGE("create reference fail");
+        return false;
+    }
+    auto it = contexts.find(env);
+    if (it != contexts.end()) {
+        napi_delete_reference(env, it->second.constructor);
+        it->second.constructor = ref;
+        return true;
+    }
+    // NativeEngine indexes cleanup hooks by their data pointer, even across modules.
+    auto &context = contexts[env];
+    context.env = env;
+    context.constructor = ref;
+    if (napi_add_env_cleanup_hook(env, cleanup, &context) != napi_ok) {
+        contexts.erase(env);
+        napi_delete_reference(env, ref);
+        AIP_HILOGE("register embedding cleanup failed");
+        return false;
+    }
+    context.manager = CreateEmbeddingManager();
+    return true;
+}
+
+void AipNapiUtils::CleanupEmbedding(void *data, std::map<napi_env, EmbeddingContext> &contexts)
+{
+    auto env = static_cast<EmbeddingContext *>(data)->env;
+    auto it = contexts.find(env);
+    if (it != contexts.end()) {
+        napi_delete_reference(env, it->second.constructor);
+        contexts.erase(it);
+    }
+}
 
 bool AipNapiUtils::LoadAlgoLibrary(const std::string &libraryName, AipCoreManagerHandle &aipMgrHandler)
 {

@@ -16,6 +16,8 @@
 #ifndef AIP_NAPI_UTILS_H
 #define AIP_NAPI_UTILS_H
 
+#include <map>
+#include <memory>
 #include <type_traits>
 #include <variant>
 
@@ -25,11 +27,20 @@
 
 namespace OHOS {
 namespace DataIntelligence {
+struct EmbeddingContext {
+    napi_env env = nullptr;
+    napi_ref constructor = nullptr;
+    std::shared_ptr<IAipCoreManager> manager;
+};
+
 class AipNapiUtils {
 public:
     AipNapiUtils() = default;
     ~AipNapiUtils() = default;
 
+    static bool InitEmbedding(napi_env env, napi_value constructor, std::map<napi_env, EmbeddingContext> &contexts,
+        void (*cleanup)(void *));
+    static void CleanupEmbedding(void *data, std::map<napi_env, EmbeddingContext> &contexts);
     static bool LoadAlgoLibrary(const std::string &libraryName, AipCoreManagerHandle &aipMgrHandler);
     static bool UnLoadAlgoLibrary(AipCoreManagerHandle &aipMgrHandler);
     static IAipCoreManager *GetAlgoObj(AipCoreManagerHandle &aipMgrHandler);

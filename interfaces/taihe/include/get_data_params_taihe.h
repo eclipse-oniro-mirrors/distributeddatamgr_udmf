@@ -18,7 +18,6 @@
 
 #include "ani.h"
 #include "async_task_params.h"
-#include "concurrent_map.h"
 #include "ohos.data.unifiedDataChannel.proj.hpp"
 #include "ohos.data.unifiedDataChannel.impl.hpp"
 
@@ -33,12 +32,8 @@ private:
     static bool SetDestUri(ani_env *env, ani_object in, GetDataParams &getDataParams);
     static bool SetFileConflictOptions(ani_env *env, ani_object in, GetDataParams &getDataParams);
     static bool SetAcceptableInfo(ani_env *env, ani_object in, GetDataParams &getDataParams);
-    static void SaveCallback(ani_env *env, GetDataParams &getDataParam,
-        ani_fn_object callback, const std::string &key);
     static bool SetProgressListener(ani_env *env, GetDataParams &getDataParam,
         ani_fn_object callback, const std::string &key);
-
-    static ConcurrentMap<std::string, ani_fn_object> anifns;
 };
 } // namespace UDMF
 } // namespace OHOS

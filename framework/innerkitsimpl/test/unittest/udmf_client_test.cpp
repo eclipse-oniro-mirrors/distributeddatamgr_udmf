@@ -5213,7 +5213,7 @@ HWTEST_F(UdmfClientTest, GetDataIfAvailable001, TestSize.Level1)
 
     std::string key = "";
     DataLoadInfo dataLoadInfo;
-    sptr<IRemoteObject> iUdmfNotifier = new (std::nothrow) ProgressSignalCallback();
+    sptr<IRemoteObject> iUdmfNotifier = new (std::nothrow) ProgressSignalCallback([] {});
     std::shared_ptr<UnifiedData> unifiedData = nullptr;
     auto status = UdmfClient::GetInstance().GetDataIfAvailable(key, dataLoadInfo, iUdmfNotifier, unifiedData);
 
