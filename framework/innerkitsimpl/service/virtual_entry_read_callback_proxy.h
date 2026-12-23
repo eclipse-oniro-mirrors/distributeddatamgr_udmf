@@ -20,6 +20,8 @@
 #include "virtual_entry_read_callback.h"
 
 namespace OHOS::UDMF {
+int32_t WriteVirtualEntryReadResult(MessageParcel &parcel, int32_t status, const std::vector<uint8_t> &data);
+
 class VirtualEntryReadCallbackProxy final : public IRemoteProxy<IVirtualEntryReadCallback> {
 public:
     explicit VirtualEntryReadCallbackProxy(const sptr<IRemoteObject> &object) : IRemoteProxy(object) {}

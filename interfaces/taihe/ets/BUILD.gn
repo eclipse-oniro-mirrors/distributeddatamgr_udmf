@@ -21,7 +21,7 @@ part_name = "udmf"
 
 generate_static_abc("udmf_components_ets_abc") {
   base_url = "./"
-  files = [ "./@ohos.data.UdmfComponents.ets" ]
+  files = [ "./@ohos.data.UdmfComponents.ats" ]
   ui_enable = "True"
   is_boot_abc = "True"
   device_dst_file = "/system/framework/udmf_components_ets_abc.abc"

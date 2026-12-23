@@ -25,7 +25,6 @@
 #include <utility>
 #include <vector>
 
-#include "ashmem.h"
 #include "file.h"
 #include "iremote_stub.h"
 #include "logger.h"
@@ -44,7 +43,6 @@ constexpr size_t MAX_VIRTUAL_ENTRY_NAME_BYTES = 255;
 constexpr size_t MAX_VIRTUAL_ENTRY_ID_BYTES = 1024;
 constexpr int32_t PROVIDER_BLOCK_BYTES = 5 * 1024 * 1024;
 constexpr uint32_t MAX_CONCURRENT_READS = 8;
-constexpr char VIRTUAL_ENTRY_ASHMEM_NAME[] = "UdmfVirtualEntry";
 
 std::atomic<uint32_t> g_activeReads{ 0 };
 
@@ -242,23 +240,7 @@ private:
         int32_t ret = request.ReadString(id) && request.ReadInt64(offset) && request.ReadInt32(length)
                           ? Read(id, offset, length, bytes)
                           : -EINVAL;
-        if (!reply.WriteInt32(ret) || !reply.WriteUint32(static_cast<uint32_t>(bytes.size()))) {
-            return -EIO;
-        }
-        if (ret != 0 || bytes.empty()) {
-            return 0;
-        }
-        sptr<Ashmem> memory = Ashmem::CreateAshmem(VIRTUAL_ENTRY_ASHMEM_NAME, static_cast<int32_t>(bytes.size()));
-        if (memory == nullptr || !memory->MapReadAndWriteAshmem()) {
-            return -ENOMEM;
-        }
-        bool written = memory->WriteToAshmem(bytes.data(), bytes.size(), 0);
-        memory->UnmapAshmem();
-        if (!written || !reply.WriteAshmem(memory)) {
-            memory->CloseAshmem();
-            return -EIO;
-        }
-        return 0;
+        return WriteVirtualEntryReadResult(reply, ret, bytes);
     }
 
     int32_t OnReadAsyncRequest(MessageParcel &request)

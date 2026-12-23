@@ -744,7 +744,7 @@ int OH_UdmfRecord_AddGeneralEntry(OH_UdmfRecord* record, const char* typeId,
     auto obj = std::make_shared<Object>();
     obj->value_[UNIFORM_DATA_TYPE] = typeId;
     obj->value_[ARRAY_BUFFER] = std::move(recordValue);
-    obj->value_[ARRAY_BUFFER_LENGTH] = static_cast<int>(recordValue.size());
+    obj->value_[ARRAY_BUFFER_LENGTH] = static_cast<int>(count);
     std::lock_guard<std::recursive_mutex> lock(record->mutex);
     if (record->record_->GetType() == UD_BUTT) {
         record->record_ = std::make_shared<ApplicationDefinedRecord>(APPLICATION_DEFINED_RECORD, obj);
@@ -1021,19 +1021,10 @@ int OH_UdmfRecord_AddArrayBuffer(OH_UdmfRecord* record, const char* type, OH_Uds
             return UDMF_E_INVALID_PARAM;
         }
         const auto& value = std::get<std::vector<uint8_t>>(entry->second);
-        auto length = buffer->obj->value_.find(ARRAY_BUFFER_LENGTH);
-        auto size = value.size();
-        if (length != buffer->obj->value_.end() && std::holds_alternative<int>(length->second)) {
-            int count = std::get<int>(length->second);
-            if (count < 0) {
-                return UDMF_E_INVALID_PARAM;
-            }
-            size = static_cast<size_t>(count);
-        }
-        if (size > value.size() || size > MAX_GENERAL_ENTRY_SIZE) {
+        if (value.empty() || value.size() > MAX_GENERAL_ENTRY_SIZE) {
             return UDMF_E_INVALID_PARAM;
         }
-        bytes.assign(value.begin(), value.begin() + static_cast<int>(size));
+        bytes.assign(value.begin(), value.end());
         buffer->obj->value_[UNIFORM_DATA_TYPE] = type;
     }
     return OH_UdmfRecord_AddGeneralEntry(record, type, bytes.data(), bytes.size());
