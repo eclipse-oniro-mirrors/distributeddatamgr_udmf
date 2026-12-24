@@ -35,6 +35,7 @@ constexpr const int32_t MAX_PARAM_NAME = 1024;
 static const char* GetUdsStrValue(UdsObject* pThis, NdkStructId ndkStructId, const char* paramName)
 {
     if (IsInvalidUdsObjectPtr(pThis, ndkStructId)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid uds object.");
         return nullptr;
     }
     auto value = pThis->GetUdsValue<std::string>(paramName);
@@ -46,6 +47,7 @@ static int GetUdsUint8Value(UdsObject* pThis, const char* paramName, const char*
 {
     auto value = pThis->GetUdsValue<std::vector<uint8_t>>(paramName);
     if (value == nullptr) {
+        LOG_ERROR(UDMF_CAPI, "Value is nullptr.");
         return UDMF_ERR;
     }
     auto lengthPtr = pThis->GetUdsValue<int>(paramNameLen);
@@ -286,6 +288,7 @@ int OH_UdsPlainText_GetDetails(OH_UdsPlainText* pThis, OH_UdsDetails* details)
 int OH_UdsPlainText_SetContent(OH_UdsPlainText* pThis, const char* content)
 {
     if (content == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_PLAIN_TEXT_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid plainText or content.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(CONTENT, content);
@@ -294,6 +297,7 @@ int OH_UdsPlainText_SetContent(OH_UdsPlainText* pThis, const char* content)
 int OH_UdsPlainText_SetAbstract(OH_UdsPlainText* pThis, const char* abstract)
 {
     if (abstract == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_PLAIN_TEXT_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid plainText or abstract.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(ABSTRACT, abstract);
@@ -348,6 +352,7 @@ int OH_UdsHyperlink_GetDetails(OH_UdsHyperlink* pThis, OH_UdsDetails* details)
 int OH_UdsHyperlink_SetUrl(OH_UdsHyperlink* pThis, const char* url)
 {
     if (url == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_HYPERLINK_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid hyperlink or url.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(URL, url);
@@ -356,6 +361,7 @@ int OH_UdsHyperlink_SetUrl(OH_UdsHyperlink* pThis, const char* url)
 int OH_UdsHyperlink_SetDescription(OH_UdsHyperlink* pThis, const char* description)
 {
     if (description == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_HYPERLINK_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid hyperlink or description.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(DESCRIPTION, description);
@@ -410,6 +416,7 @@ int OH_UdsHtml_GetDetails(OH_UdsHtml* pThis, OH_UdsDetails* details)
 int OH_UdsHtml_SetContent(OH_UdsHtml* pThis, const char* content)
 {
     if (content == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_HTML_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid html or content.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(HTML_CONTENT, content);
@@ -418,6 +425,7 @@ int OH_UdsHtml_SetContent(OH_UdsHtml* pThis, const char* content)
 int OH_UdsHtml_SetPlainContent(OH_UdsHtml* pThis, const char* plainContent)
 {
     if (plainContent == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_HTML_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid html or plainContent.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(PLAIN_CONTENT, plainContent);
@@ -501,6 +509,7 @@ int OH_UdsAppItem_GetDetails(OH_UdsAppItem* pThis, OH_UdsDetails* details)
 int OH_UdsAppItem_SetId(OH_UdsAppItem* pThis, const char* appId)
 {
     if (appId == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_APP_ITEM_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid appItem or appId.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(APP_ID, appId);
@@ -509,6 +518,7 @@ int OH_UdsAppItem_SetId(OH_UdsAppItem* pThis, const char* appId)
 int OH_UdsAppItem_SetName(OH_UdsAppItem* pThis, const char* appName)
 {
     if (appName == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_APP_ITEM_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid appItem or appName.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(APP_NAME, appName);
@@ -517,6 +527,7 @@ int OH_UdsAppItem_SetName(OH_UdsAppItem* pThis, const char* appName)
 int OH_UdsAppItem_SetIconId(OH_UdsAppItem* pThis, const char* appIconId)
 {
     if (appIconId == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_APP_ITEM_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid appItem or appIconId.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(APP_ICON_ID, appIconId);
@@ -525,6 +536,7 @@ int OH_UdsAppItem_SetIconId(OH_UdsAppItem* pThis, const char* appIconId)
 int OH_UdsAppItem_SetLabelId(OH_UdsAppItem* pThis, const char* appLabelId)
 {
     if (appLabelId == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_APP_ITEM_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid appItem or appLabelId.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(APP_LABEL_ID, appLabelId);
@@ -533,6 +545,7 @@ int OH_UdsAppItem_SetLabelId(OH_UdsAppItem* pThis, const char* appLabelId)
 int OH_UdsAppItem_SetBundleName(OH_UdsAppItem* pThis, const char* bundleName)
 {
     if (bundleName == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_APP_ITEM_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid appItem or bundleName.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(BUNDLE_NAME, bundleName);
@@ -541,6 +554,7 @@ int OH_UdsAppItem_SetBundleName(OH_UdsAppItem* pThis, const char* bundleName)
 int OH_UdsAppItem_SetAbilityName(OH_UdsAppItem* pThis, const char* abilityName)
 {
     if (abilityName == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_APP_ITEM_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid appItem or abilityName.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(ABILITY_NAME, abilityName);
@@ -595,6 +609,7 @@ int OH_UdsFileUri_GetDetails(OH_UdsFileUri* pThis, OH_UdsDetails* details)
 int OH_UdsFileUri_SetFileUri(OH_UdsFileUri* pThis, const char* fileUri)
 {
     if (fileUri == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_FILE_URI_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid fileUri or uri.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(FILE_URI_PARAM, fileUri);
@@ -603,6 +618,7 @@ int OH_UdsFileUri_SetFileUri(OH_UdsFileUri* pThis, const char* fileUri)
 int OH_UdsFileUri_SetFileType(OH_UdsFileUri* pThis, const char* fileType)
 {
     if (fileType == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_FILE_URI_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid fileUri or fileType.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(FILE_TYPE, fileType);
@@ -646,6 +662,7 @@ const char* OH_UdsPixelMap_GetType(OH_UdsPixelMap* pThis)
 void OH_UdsPixelMap_GetPixelMap(OH_UdsPixelMap* pThis, OH_PixelmapNative* pixelmapNative)
 {
     if (IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_PIXEL_MAP_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid pixelMap.");
         return;
     }
     if (pixelmapNative == nullptr) {
@@ -668,6 +685,7 @@ int OH_UdsPixelMap_GetDetails(OH_UdsPixelMap* pThis, OH_UdsDetails* details)
 int OH_UdsPixelMap_SetPixelMap(OH_UdsPixelMap* pThis, OH_PixelmapNative* pixelmapNative)
 {
     if (pixelmapNative == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_PIXEL_MAP_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid pixelMap or pixelmapNative.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::shared_ptr<OHOS::Media::PixelMap>>(PIXEL_MAP, pixelmapNative->GetInnerPixelmap());
@@ -695,7 +713,7 @@ OH_UdsArrayBuffer* OH_UdsArrayBuffer_Create()
 int OH_UdsArrayBuffer_Destroy(OH_UdsArrayBuffer* buffer)
 {
     if (IsInvalidUdsObjectPtr(buffer, NdkStructId::UDS_ARRAY_BUFFER_STRUCT_ID)) {
-        LOG_ERROR(UDMF_CAPI, "Param is invalid.");
+        LOG_ERROR(UDMF_CAPI, "Invalid array buffer.");
         return UDMF_E_INVALID_PARAM;
     }
     delete buffer;
@@ -706,7 +724,7 @@ int OH_UdsArrayBuffer_SetData(OH_UdsArrayBuffer* buffer, unsigned char* data, un
 {
     if (data == nullptr || len == 0 || IsInvalidUdsObjectPtr(buffer, NdkStructId::UDS_ARRAY_BUFFER_STRUCT_ID) ||
         len > MAX_GENERAL_ENTRY_SIZE) {
-        LOG_ERROR(UDMF_CAPI, "Param is invalid.");
+        LOG_ERROR(UDMF_CAPI, "Invalid buffer, data or len.");
         return UDMF_E_INVALID_PARAM;
     }
     std::vector<uint8_t> arrayBuffer(data, data + len);
@@ -722,6 +740,7 @@ int OH_UdsArrayBuffer_SetData(OH_UdsArrayBuffer* buffer, unsigned char* data, un
 int OH_UdsArrayBuffer_GetData(OH_UdsArrayBuffer* buffer, unsigned char** data, unsigned int* len)
 {
     if (IsInvalidUdsObjectPtr(buffer, NdkStructId::UDS_ARRAY_BUFFER_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid array buffer.");
         return UDMF_E_INVALID_PARAM;
     }
     return GetUdsUint8Value(buffer, ARRAY_BUFFER, ARRAY_BUFFER_LENGTH, data, len);
@@ -763,7 +782,7 @@ int OH_UdsContentForm_GetThumbData(OH_UdsContentForm* pThis, unsigned char** thu
 {
     if (thumbData == nullptr || len == nullptr ||
         IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_CONTENT_FORM_STRUCT_ID)) {
-        LOG_ERROR(UDMF_CAPI, "Param is invalid.");
+        LOG_ERROR(UDMF_CAPI, "Invalid contentForm, thumbData or len.");
         return UDMF_E_INVALID_PARAM;
     }
     return GetUdsUint8Value(pThis, THUMB_DATA, THUMB_DATA_LENGTH, thumbData, len);
@@ -782,7 +801,7 @@ const char* OH_UdsContentForm_GetTitle(OH_UdsContentForm* pThis)
 int OH_UdsContentForm_GetAppIcon(OH_UdsContentForm* pThis, unsigned char** appIcon, unsigned int* len)
 {
     if (appIcon == nullptr || len == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_CONTENT_FORM_STRUCT_ID)) {
-        LOG_ERROR(UDMF_CAPI, "Param is invalid.");
+        LOG_ERROR(UDMF_CAPI, "Invalid contentForm, appIcon or len.");
         return UDMF_E_INVALID_PARAM;
     }
     return GetUdsUint8Value(pThis, APP_ICON, APP_ICON_LENGTH, appIcon, len);
@@ -802,7 +821,7 @@ int OH_UdsContentForm_SetThumbData(OH_UdsContentForm* pThis, const unsigned char
 {
     if (thumbData == nullptr || len == 0 || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_CONTENT_FORM_STRUCT_ID) ||
         len > MAX_GENERAL_ENTRY_SIZE) {
-        LOG_ERROR(UDMF_CAPI, "Param is invalid.");
+        LOG_ERROR(UDMF_CAPI, "Invalid contentForm, thumbData or len.");
         return UDMF_E_INVALID_PARAM;
     }
     std::vector<uint8_t> data(thumbData, thumbData + len);
@@ -818,6 +837,7 @@ int OH_UdsContentForm_SetThumbData(OH_UdsContentForm* pThis, const unsigned char
 int OH_UdsContentForm_SetDescription(OH_UdsContentForm* pThis, const char* description)
 {
     if (description == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_CONTENT_FORM_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid contentForm or description.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(DESCRIPTION, description);
@@ -826,6 +846,7 @@ int OH_UdsContentForm_SetDescription(OH_UdsContentForm* pThis, const char* descr
 int OH_UdsContentForm_SetTitle(OH_UdsContentForm* pThis, const char* title)
 {
     if (title == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_CONTENT_FORM_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid contentForm or title.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(TITLE, title);
@@ -835,7 +856,7 @@ int OH_UdsContentForm_SetAppIcon(OH_UdsContentForm* pThis, const unsigned char* 
 {
     if (appIcon == nullptr || len == 0 || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_CONTENT_FORM_STRUCT_ID) ||
         len > MAX_GENERAL_ENTRY_SIZE) {
-        LOG_ERROR(UDMF_CAPI, "Param is invalid.");
+        LOG_ERROR(UDMF_CAPI, "Invalid contentForm, appIcon or len.");
         return UDMF_E_INVALID_PARAM;
     }
     std::vector<uint8_t> data(appIcon, appIcon + len);
@@ -851,6 +872,7 @@ int OH_UdsContentForm_SetAppIcon(OH_UdsContentForm* pThis, const unsigned char* 
 int OH_UdsContentForm_SetAppName(OH_UdsContentForm* pThis, const char* appName)
 {
     if (appName == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_CONTENT_FORM_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid contentForm or appName.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(APP_NAME, appName);
@@ -859,6 +881,7 @@ int OH_UdsContentForm_SetAppName(OH_UdsContentForm* pThis, const char* appName)
 int OH_UdsContentForm_SetLinkUri(OH_UdsContentForm* pThis, const char* linkUri)
 {
     if (linkUri == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_CONTENT_FORM_STRUCT_ID)) {
+        LOG_ERROR(UDMF_CAPI, "Invalid contentForm or linkUri.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
     return pThis->SetUdsValue<std::string>(LINK_URL, linkUri);
