@@ -141,14 +141,17 @@ static void ConvertToMap(const UDDetails &details, std::map<std::string, std::st
 
 static int GetUdsDetails(UdsObject* pThis, OH_UdsDetails* details, NdkStructId ndkStructId)
 {
-    if (details == nullptr || IsInvalidUdsObjectPtr(pThis, ndkStructId)) {
+    if (details == nullptr || pThis == nullptr || pThis->cid != ndkStructId) {
         LOG_ERROR(UDMF_CAPI, "invalid para.");
         return UDMF_E_INVALID_PARAM;
     }
     std::shared_ptr<Object> detailObj = nullptr;
-    if (!pThis->obj->GetValue(DETAILS, detailObj)) {
-        LOG_ERROR(UDMF_CAPI, "get details failed.");
-        return UDMF_E_INVALID_PARAM;
+    {
+        std::lock_guard<std::mutex> lock(pThis->mutex);
+        if (pThis->obj == nullptr || !pThis->obj->GetValue(DETAILS, detailObj)) {
+            LOG_ERROR(UDMF_CAPI, "get details failed.");
+            return UDMF_E_INVALID_PARAM;
+        }
     }
     auto udDetails = ObjectUtils::ConvertToUDDetails(detailObj);
     std::map<std::string, std::string> values;
@@ -161,7 +164,7 @@ static int GetUdsDetails(UdsObject* pThis, OH_UdsDetails* details, NdkStructId n
 
 static int SetUdsDetails(UdsObject* pThis, const OH_UdsDetails* details, NdkStructId ndkStructId)
 {
-    if (details == nullptr || IsInvalidUdsObjectPtr(pThis, ndkStructId)) {
+    if (details == nullptr || pThis == nullptr || pThis->cid != ndkStructId) {
         LOG_ERROR(UDMF_CAPI, "invalid para.");
         return UDMF_E_INVALID_PARAM;
     }
@@ -171,7 +174,12 @@ static int SetUdsDetails(UdsObject* pThis, const OH_UdsDetails* details, NdkStru
         values = details->details_;
     }
     auto udDetails = ConvertToDetails(values);
-    pThis->obj->value_[DETAILS] = ObjectUtils::ConvertToObject(udDetails);
+    auto detailObj = ObjectUtils::ConvertToObject(udDetails);
+    std::lock_guard<std::mutex> lock(pThis->mutex);
+    if (pThis->obj == nullptr) {
+        return UDMF_E_INVALID_PARAM;
+    }
+    pThis->obj->value_[DETAILS] = detailObj;
     return UDMF_E_OK;
 }
 

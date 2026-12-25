@@ -23,6 +23,7 @@ namespace OHOS {
 namespace UDMF {
 using WantParams = OHOS::AAFwk::WantParams;
 void SetDataParameters(CArrParameters parameters, WantParams &wantP);
+void FreeParameters(CArrParameters &parameters);
 void ParseParameters(WantParams &wantP, CArrParameters &parameters, int32_t &code);
 } // namespace UDMF
 } // namespace OHOS

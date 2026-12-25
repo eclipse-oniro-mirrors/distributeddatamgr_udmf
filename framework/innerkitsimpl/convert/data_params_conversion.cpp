@@ -91,11 +91,20 @@ Status DataParamsConversion::GetDataLoaderParams(const OH_UdmfDataLoadParams &nd
         };
         OH_UdmfData *data = ndkDataParams.dataLoadHandler(&ndkDataLoadInfo);
         NdkDataConversion::DestroyStringArray(ndkDataLoadInfo.typesArray, ndkDataLoadInfo.typesCount);
-        if (data == nullptr || data->unifiedData_ == nullptr) {
+        if (data == nullptr) {
             LOG_ERROR(UDMF_CAPI, "Data is null");
             return;
         }
-        auto status = UdmfClient::GetInstance().PushDelayData(udKey, *data->unifiedData_);
+        UnifiedData nativeData;
+        {
+            std::lock_guard<std::mutex> lock(data->mutex);
+            if (data->unifiedData_ == nullptr) {
+                LOG_ERROR(UDMF_CAPI, "Data is null");
+                return;
+            }
+            nativeData = *data->unifiedData_;
+        }
+        auto status = UdmfClient::GetInstance().PushDelayData(udKey, nativeData);
         if (status != Status::E_OK) {
             LOG_ERROR(UDMF_CAPI, "Set delay data failed, status = %{public}d", status);
         }

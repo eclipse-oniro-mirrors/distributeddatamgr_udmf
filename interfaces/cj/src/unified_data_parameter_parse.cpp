@@ -44,24 +44,33 @@ constexpr int32_t ERR_NO_MEMORY = -2;
 
 const int32_t NONE_VALUE = 1;
 
-constexpr const int MAX_COLLECTION_SIZE = 10 * 1024;
 using WantParams = OHOS::AAFwk::WantParams;
 
-void ClearParametersPtr(CParameters **ptr, int count, bool isKey)
+namespace {
+// The count in a returned CArrParameters can change on the CJ side.
+ArrayLengths<CParameters> g_parameterCounts;
+
+void ClearParameters(CParameters *head, size_t count)
 {
-    CParameters *p = *ptr;
-    for (int i = 0; i < count; i++) {
-        free(p[i].key);
-        free(p[i].value);
-        p[i].key = nullptr;
-        p[i].value = nullptr;
+    for (size_t i = 0; i < count; ++i) {
+        free(head[i].key);
+        free(head[i].value);
     }
-    if (!isKey) {
-        free(p[count].key);
-        p[count].key = nullptr;
+    free(head);
+}
+} // namespace
+
+void FreeParameters(CArrParameters &parameters)
+{
+    auto head = parameters.head;
+    parameters = {};
+    if (head == nullptr) {
+        return;
     }
-    free(*ptr);
-    *ptr = nullptr;
+    auto count = g_parameterCounts.Take(head);
+    if (count != 0) {
+        ClearParameters(head, count);
+    }
 }
 
 // WantParameters -> CArrParameters
@@ -75,6 +84,9 @@ int32_t InnerWrapWantParamsString(WantParams &wantParams, CParameters *p)
     }
     std::string natValue = OHOS::AAFwk::String::Unbox(ao);
     p->value = Utils::MallocCString(natValue);
+    if (p->value == nullptr && !natValue.empty()) {
+        return ERR_NO_MEMORY;
+    }
     p->size = static_cast<int64_t>(natValue.length()) + 1;
     p->valueType = STR_TYPE;
     return NO_ERROR;
@@ -158,7 +170,7 @@ int32_t InnerWrapWantParamsArray(WantParams &wantParams, sptr<AAFwk::IArray> &ao
 
 void SetDataParameters(CArrParameters parameters, WantParams &wantP)
 {
-    if (parameters.head == nullptr || parameters.size <= 0 || parameters.size > MAX_COLLECTION_SIZE) {
+    if (parameters.head == nullptr || parameters.size <= 0 || parameters.size > Utils::MAX_COLLECTION_SIZE) {
         return;
     }
     for (int i = 0; i < parameters.size; i++) {
@@ -184,56 +196,70 @@ void SetDataParameters(CArrParameters parameters, WantParams &wantP)
     }
 }
 
+static int32_t WrapParameterValue(WantParams &wantP, const sptr<AAFwk::IInterface> &value, CParameters *ptr)
+{
+    if (AAFwk::IString::Query(value) != nullptr) {
+        return InnerWrapWantParamsString(wantP, ptr);
+    }
+    if (AAFwk::IBoolean::Query(value) != nullptr) {
+        ptr->valueType = BOOL_TYPE;
+        return InnerWrapWantParamsT<AAFwk::IBoolean, AAFwk::Boolean, bool>(wantP, ptr);
+    }
+    if (AAFwk::IInteger::Query(value) != nullptr) {
+        ptr->valueType = I32_TYPE;
+        return InnerWrapWantParamsT<AAFwk::IInteger, AAFwk::Integer, int>(wantP, ptr);
+    }
+    if (AAFwk::ILong::Query(value) != nullptr) {
+        ptr->valueType = I64_TYPE;
+        return InnerWrapWantParamsT<AAFwk::ILong, AAFwk::Long, long>(wantP, ptr);
+    }
+    if (AAFwk::IDouble::Query(value) != nullptr) {
+        ptr->valueType = DOUBLE_TYPE;
+        return InnerWrapWantParamsT<AAFwk::IDouble, AAFwk::Double, double>(wantP, ptr);
+    }
+    auto arrayValue = AAFwk::IArray::Query(value);
+    if (arrayValue != nullptr) {
+        sptr<AAFwk::IArray> array(arrayValue);
+        return InnerWrapWantParamsArray(wantP, array, ptr);
+    }
+    return ERR_UDMF_FAILED;
+}
+
 void ParseParameters(WantParams &wantP, CArrParameters &parameters, int32_t &code)
 {
+    parameters = {};
     if (code != NO_ERROR) {
         return;
     }
-    std::map<std::string, sptr<OHOS::AAFwk::IInterface>> paramsMap = wantP.GetParams();
-    int count = 0;
-    auto size = static_cast<int64_t>(paramsMap.size());
-    if (size == 0) {
+    auto paramsMap = wantP.GetParams();
+    if (paramsMap.empty()) {
         return;
     }
-    parameters.head = static_cast<CParameters*>(malloc(sizeof(CParameters) * size));
-    if (parameters.head == nullptr) {
+    if (paramsMap.size() > Utils::MAX_COLLECTION_SIZE) {
+        code = ERR_UDMF_FAILED;
+        return;
+    }
+    auto head = static_cast<CParameters *>(calloc(paramsMap.size(), sizeof(CParameters)));
+    if (head == nullptr) {
         code = ERR_NO_MEMORY;
         return;
     }
-    parameters.size = size;
-    for (auto iter = paramsMap.begin(); iter != paramsMap.end(); iter++) {
-        auto ptr = parameters.head + count;
+    size_t count = 0;
+    for (auto iter = paramsMap.begin(); iter != paramsMap.end(); ++iter) {
+        auto ptr = head + count;
         ptr->key = Utils::MallocCString(iter->first);
         if (ptr->key == nullptr) {
             code = ERR_NO_MEMORY;
-            return ClearParametersPtr(&parameters.head, count, true);
+            return ClearParameters(head, count);
         }
-        ptr->value = nullptr;
-        ptr->size = 0;
-        if (AAFwk::IString::Query(iter->second) != nullptr) {
-            code = InnerWrapWantParamsString(wantP, ptr);
-        } else if (AAFwk::IBoolean::Query(iter->second) != nullptr) {
-            ptr->valueType = BOOL_TYPE;
-            code = InnerWrapWantParamsT<AAFwk::IBoolean, AAFwk::Boolean, bool>(wantP, ptr);
-        } else if (AAFwk::IInteger::Query(iter->second) != nullptr) {
-            ptr->valueType = I32_TYPE;
-            code = InnerWrapWantParamsT<AAFwk::IInteger, AAFwk::Integer, int>(wantP, ptr);
-        } else if (AAFwk::ILong::Query(iter->second) != nullptr) {
-            ptr->valueType = I64_TYPE;
-            code = InnerWrapWantParamsT<AAFwk::ILong, AAFwk::Long, long>(wantP, ptr);
-        } else if (AAFwk::IDouble::Query(iter->second) != nullptr) {
-            ptr->valueType = DOUBLE_TYPE;
-            code = InnerWrapWantParamsT<AAFwk::IDouble, AAFwk::Double, double>(wantP, ptr);
-        } else if (AAFwk::IArray::Query(iter->second) != nullptr) {
-            AAFwk::IArray *ao = AAFwk::IArray::Query(iter->second);
-            sptr<AAFwk::IArray> array(ao);
-            code = InnerWrapWantParamsArray(wantP, array, ptr);
+        code = WrapParameterValue(wantP, iter->second, ptr);
+        if (code != NO_ERROR) {
+            return ClearParameters(head, count + 1);
         }
-        if (code == ERR_NO_MEMORY || code == ERR_UDMF_FAILED) {
-            return ClearParametersPtr(&parameters.head, count, false);
-        }
-        count++;
+        ++count;
     }
+    g_parameterCounts.Register(head, count);
+    parameters = { head, static_cast<int64_t>(count) };
 }
 } // namespace UDMF
 } // namespace OHOS

@@ -24,7 +24,7 @@
 #include <vector>
 
 #include "ffi_remote_data.h"
-#include "securec.h"
+#include "unified_data.h"
 #include "unified_record_ffi.h"
 
 #include "application_defined_record.h"
@@ -66,7 +66,7 @@ static CArrUI8 VectorToByteArray(std::vector<uint8_t> bytes)
 
 CJValueType CUnifiedRecord::ValueType2CJValueType(ValueType value)
 {
-    CJValueType cjvalue;
+    CJValueType cjvalue {};
     if (std::holds_alternative<std::monostate>(value)) {
         cjvalue.tag = UNDEFINED;
     } else if (std::holds_alternative<nullptr_t>(value)) {
@@ -97,6 +97,22 @@ CJValueType CUnifiedRecord::ValueType2CJValueType(ValueType value)
     return cjvalue;
 }
 
+bool IsValidByteArray(const CArrUI8 &array)
+{
+    return array.size == 0 || (array.head != nullptr && array.size > 0 && array.size <= UnifiedData::MAX_DATA_SIZE);
+}
+
+static ValueType ByteArrayToValueType(const CArrUI8 &array)
+{
+    if (!IsValidByteArray(array)) {
+        return std::monostate {};
+    }
+    if (array.size == 0) {
+        return std::vector<uint8_t> {};
+    }
+    return std::vector<uint8_t>(array.head, array.head + array.size);
+}
+
 ValueType CUnifiedRecord::CJValueType2ValueType(CJValueType cjvalue)
 {
     ValueType value;
@@ -116,15 +132,8 @@ ValueType CUnifiedRecord::CJValueType2ValueType(CJValueType cjvalue)
         case STRING:
             value = cjvalue.string;
             break;
-        case BYTEARRAY: {
-            std::vector<uint8_t> bytes = std::vector<uint8_t>();
-            for (int64_t i = 0; i < cjvalue.byteArray.size; i++) {
-                bytes.push_back(cjvalue.byteArray.head[i]);
-            }
-            value = bytes;
-            break;
-        }
-
+        case BYTEARRAY:
+            return ByteArrayToValueType(cjvalue.byteArray);
         case PIXELMAP: {
             auto instance = FFIData::GetData<OHOS::Media::PixelMapImpl>(cjvalue.pixelMapId);
             if (instance == nullptr) {
@@ -283,42 +292,32 @@ void CUnifiedRecord::SetFileUri(const char *uri)
     resFile->SetUri(uri);
 }
 
+static CRecord ToRecordDetails(const UDDetails &details)
+{
+    std::vector<std::string> keys;
+    std::vector<std::string> values;
+    for (const auto &[key, value] : details) {
+        if (auto str = std::get_if<std::string>(&value)) {
+            keys.push_back(key);
+            values.push_back(*str);
+        }
+    }
+    CRecord result { Utils::StringVectorToArray(std::move(keys)), Utils::StringVectorToArray(std::move(values)) };
+    if (result.keys.size != result.values.size) {
+        Utils::FreeCArrString(result.keys);
+        Utils::FreeCArrString(result.values);
+    }
+    return result;
+}
+
 CRecord CUnifiedRecord::GetFileDetails()
 {
-    CRecord ret = { .keys = { .head = nullptr, .size = 0 }, .values = { .head = nullptr, .size = 0 } };
     std::shared_ptr<UDMF::File> resFile = std::static_pointer_cast<UDMF::File>(this->unifiedRecord_);
     if (!resFile) {
         LOGE("GetFileDetails failed, resFile is null.");
-        return ret;
+        return {};
     }
-    OHOS::UDMF::UDDetails resDetails = resFile->GetDetails();
-    std::map<std::string, std::string> params;
-    for (auto it : resDetails) {
-        if (std::holds_alternative<std::string>(it.second)) {
-            const std::string &strValue = std::get<std::string>(it.second);
-            params.emplace(it.first, strValue);
-        }
-    }
-    char **keysHead = static_cast<char**>(malloc(sizeof(char*) * params.size()));
-    if (keysHead == nullptr) {
-        return ret;
-    }
-    char **valuesHead = static_cast<char**>(malloc(sizeof(char*) * params.size()));
-    if (valuesHead == nullptr) {
-        free(keysHead);
-        return ret;
-    }
-    int64_t i = 0;
-    for (auto &param : params) {
-        keysHead[i] = CreateCStringFromString(param.first);
-        valuesHead[i] = CreateCStringFromString(param.second);
-        i++;
-    }
-    ret.keys.size = static_cast<int64_t>(params.size());
-    ret.keys.head = keysHead;
-    ret.values.size = static_cast<int64_t>(params.size());
-    ret.values.head = valuesHead;
-    return ret;
+    return ToRecordDetails(resFile->GetDetails());
 }
 
 void CUnifiedRecord::SetFileDetails(const std::map<std::string, std::string> &details)
@@ -387,40 +386,12 @@ void CUnifiedRecord::SetVideoUri(const char *uri)
 
 CRecord CUnifiedRecord::GetTextDetails()
 {
-    CRecord ret = { .keys = { .head = nullptr, .size = 0 }, .values = { .head = nullptr, .size = 0 } };
     std::shared_ptr<UDMF::Text> resText = std::static_pointer_cast<UDMF::Text>(this->unifiedRecord_);
     if (!resText) {
         LOGE("GetTextDetails failed, resText is null.");
-        return ret;
+        return {};
     }
-    OHOS::UDMF::UDDetails resDetails = resText->GetDetails();
-    std::map<std::string, std::string> params;
-    for (auto it : resDetails) {
-        if (std::holds_alternative<std::string>(it.second)) {
-            const std::string &strValue = std::get<std::string>(it.second);
-            params.emplace(it.first, strValue);
-        }
-    }
-    char **keysHead = static_cast<char**>(malloc(sizeof(char*) * params.size()));
-    if (keysHead == nullptr) {
-        return ret;
-    }
-    char **valuesHead = static_cast<char**>(malloc(sizeof(char*) * params.size()));
-    if (valuesHead == nullptr) {
-        free(keysHead);
-        return ret;
-    }
-    int64_t i = 0;
-    for (auto &param : params) {
-        keysHead[i] = CreateCStringFromString(param.first);
-        valuesHead[i] = CreateCStringFromString(param.second);
-        i++;
-    }
-    ret.keys.size = static_cast<int64_t>(params.size());
-    ret.keys.head = keysHead;
-    ret.values.size = static_cast<int64_t>(params.size());
-    ret.values.head = valuesHead;
-    return ret;
+    return ToRecordDetails(resText->GetDetails());
 }
 
 void CUnifiedRecord::SetTextDetails(const std::map<std::string, std::string> &details)
@@ -537,21 +508,5 @@ void CUnifiedRecord::SetPlainTextAbstract(const char *abstr)
     resText->SetAbstract(abstr);
 }
 
-char *CreateCStringFromString(const std::string &source)
-{
-    if (source.size() == 0) {
-        return nullptr;
-    }
-    size_t length = source.size() + 1;
-    auto res = static_cast<char*>(malloc(length));
-    if (res == nullptr) {
-        return nullptr;
-    }
-    if (strcpy_s(res, length, source.c_str()) != 0) {
-        free(res);
-        return nullptr;
-    }
-    return res;
-}
 } // namespace UDMF
 } // namespace OHOS
