@@ -168,6 +168,7 @@ OH_UdmfData* OH_UdmfData_Create()
 void OH_UdmfData_Destroy(OH_UdmfData* data)
 {
     if (data == nullptr) {
+        LOG_ERROR(UDMF_CAPI, "Data is nullptr.");
         return;
     }
     {
@@ -736,6 +737,7 @@ OH_UdmfRecord* OH_UdmfRecord_Create()
 void OH_UdmfRecord_Destroy(OH_UdmfRecord* record)
 {
     if (record == nullptr) {
+        LOG_ERROR(UDMF_CAPI, "Record is nullptr.");
         return;
     }
     {
