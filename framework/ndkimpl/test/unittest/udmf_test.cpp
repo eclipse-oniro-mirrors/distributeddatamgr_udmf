@@ -322,6 +322,30 @@ HWTEST_F(UDMFTest, OH_Udmf_AddRecordInvalidatesTypesCache001, TestSize.Level0)
 }
 
 /**
+ * @tc.name: OH_Udmf_AddCachedRecord001
+ * @tc.desc: Add a borrowed record after populating its entry and type caches.
+ * @tc.type: FUNC
+ */
+HWTEST_F(UDMFTest, OH_Udmf_AddCachedRecord001, TestSize.Level0)
+{
+    std::unique_ptr<OH_UdmfData, decltype(&OH_UdmfData_Destroy)> data(OH_UdmfData_Create(), OH_UdmfData_Destroy);
+    std::unique_ptr<OH_UdmfRecord, decltype(&OH_UdmfRecord_Destroy)> record(
+        OH_UdmfRecord_Create(), OH_UdmfRecord_Destroy);
+    const char *type = "ApplicationDefined-testType";
+    const unsigned char value[] = "entry";
+    ASSERT_EQ(OH_UdmfRecord_AddGeneralEntry(record.get(), type, value, sizeof(value)), UDMF_E_OK);
+    ASSERT_EQ(OH_UdmfData_AddRecord(data.get(), record.get()), UDMF_E_OK);
+    auto cached = OH_UdmfData_GetRecord(data.get(), 0);
+    ASSERT_NE(cached, nullptr);
+    unsigned int count = 0;
+    unsigned char *bytes = nullptr;
+    ASSERT_NE(OH_UdmfRecord_GetTypes(cached, &count), nullptr);
+    ASSERT_EQ(OH_UdmfRecord_GetGeneralEntry(cached, type, &bytes, &count), UDMF_E_OK);
+    ASSERT_EQ(OH_UdmfData_AddRecord(data.get(), cached), UDMF_E_OK);
+    EXPECT_EQ(OH_UdmfData_GetRecordCount(data.get()), 2);
+}
+
+/**
  * @tc.name: OH_Udmf_HasUnifiedDataType001
  * @tc.desc: OH_UdmfData_HasType with return UDMF_E_INVALID_PARAM
  * @tc.type: FUNC
@@ -641,13 +665,29 @@ HWTEST_F(UDMFTest, OH_Udmf_SetAndGetUnifiedData001, TestSize.Level0)
     EXPECT_EQ(setRes, UDMF_E_OK);
     EXPECT_NE(key[0], '\0');
     OH_UdmfData *readUnifiedData = OH_UdmfData_Create();
+    // Populate both caches before reusing the output handle.
+    OH_UdmfRecord *previous = OH_UdmfRecord_Create();
+    OH_UdsHyperlink *link = OH_UdsHyperlink_Create();
+    ASSERT_EQ(OH_UdmfRecord_AddHyperlink(previous, link), UDMF_E_OK);
+    ASSERT_EQ(OH_UdmfData_AddRecord(readUnifiedData, previous), UDMF_E_OK);
+    unsigned int typeCount = 0;
+    ASSERT_NE(OH_UdmfData_GetTypes(readUnifiedData, &typeCount), nullptr);
+    ASSERT_NE(OH_UdmfData_GetRecord(readUnifiedData, 0), nullptr);
+    OH_UdsHyperlink_Destroy(link);
+    OH_UdmfRecord_Destroy(previous);
+
     int getRes = OH_Udmf_GetUnifiedData(key, intention, readUnifiedData);
     EXPECT_EQ(getRes, UDMF_E_OK);
+    char **types = OH_UdmfData_GetTypes(readUnifiedData, &typeCount);
+    ASSERT_NE(types, nullptr);
+    ASSERT_EQ(typeCount, 1U);
+    EXPECT_STREQ(types[0], UDMF_META_PLAIN_TEXT);
     unsigned int count = 0;
     OH_UdmfRecord **getRecords = OH_UdmfData_GetRecords(readUnifiedData, &count);
-    EXPECT_EQ(count, 1);
+    ASSERT_NE(getRecords, nullptr);
+    ASSERT_EQ(count, 1U);
     OH_UdsPlainText *getPlainText = OH_UdsPlainText_Create();
-    OH_UdmfRecord_GetPlainText(getRecords[0], getPlainText);
+    ASSERT_EQ(OH_UdmfRecord_GetPlainText(getRecords[0], getPlainText), UDMF_E_OK);
     const char *getContent = OH_UdsPlainText_GetContent(getPlainText);
     EXPECT_EQ(strcmp(getContent, content), 0);
 

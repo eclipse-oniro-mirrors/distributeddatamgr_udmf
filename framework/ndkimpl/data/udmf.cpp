@@ -14,6 +14,7 @@
  */
 #define LOG_TAG "Udmf"
 #include "udmf.h"
+#include <utility>
 #include "application_defined_record.h"
 #include "audio.h"
 #include "data_provider_impl.h"
@@ -69,19 +70,24 @@ static void DestroyUnifiedRecordArray(OH_UdmfRecord**& records, unsigned int& co
         return;
     }
     for (unsigned int i = 0; i < count; i++) {
-        if (records[i] != nullptr) {
-            if (records[i]->recordData != nullptr) {
-                delete[] records[i]->recordData;
-                records[i]->recordData = nullptr;
-            }
-            NdkDataConversion::DestroyStringArray(records[i]->typesArray, records[i]->typesCount);
-            delete records[i];
-            records[i] = nullptr;
-        }
+        OH_UdmfRecord_Destroy(records[i]);
     }
     delete[] records;
     records = nullptr;
     count = 0;
+}
+
+static void ClearUnifiedDataCache(OH_UdmfData* data, std::unique_lock<std::mutex> lock)
+{
+    ++data->cacheVersion;
+    auto records = std::exchange(data->records, nullptr);
+    auto count = std::exchange(data->recordsCount, 0U);
+    auto types = std::exchange(data->typesArray, nullptr);
+    auto typesCount = std::exchange(data->typesCount, 0U);
+    // Do not wait for record locks while holding the parent data lock.
+    lock.unlock();
+    NdkDataConversion::DestroyStringArray(types, typesCount);
+    DestroyUnifiedRecordArray(records, count);
 }
 
 static OH_UdmfRecord** CreateUnifiedDataRecordsArray(OH_UdmfData* unifiedData,
@@ -171,11 +177,7 @@ void OH_UdmfData_Destroy(OH_UdmfData* data)
         LOG_ERROR(UDMF_CAPI, "Data is nullptr.");
         return;
     }
-    {
-        std::lock_guard<std::mutex> lock(data->mutex);
-        NdkDataConversion::DestroyStringArray(data->typesArray, data->typesCount);
-        DestroyUnifiedRecordArray(data->records, data->recordsCount);
-    }
+    ClearUnifiedDataCache(data, std::unique_lock<std::mutex>(data->mutex));
     delete data;
 }
 
@@ -185,11 +187,20 @@ int OH_UdmfData_AddRecord(OH_UdmfData* unifiedData, OH_UdmfRecord* record)
         LOG_ERROR(UDMF_CAPI, "Invalid unifiedData or record.");
         return UDMF_E_INVALID_PARAM;
     }
-    std::scoped_lock lock(unifiedData->mutex, record->mutex);
+    std::unique_lock<std::mutex> dataLock(unifiedData->mutex, std::defer_lock);
+    std::unique_lock<std::recursive_mutex> recordLock(record->mutex, std::defer_lock);
+    std::lock(dataLock, recordLock);
     unifiedData->unifiedData_->AddRecord(record->record_);
-    NdkDataConversion::DestroyStringArray(unifiedData->typesArray, unifiedData->typesCount);
-    DestroyUnifiedRecordArray(unifiedData->records, unifiedData->recordsCount);
+    // A borrowed record can be one of the cached wrappers about to be destroyed.
+    recordLock.unlock();
+    ClearUnifiedDataCache(unifiedData, std::move(dataLock));
     return UDMF_E_OK;
+}
+
+static UnifiedData GetUnifiedDataSnapshot(OH_UdmfData* data)
+{
+    std::lock_guard<std::mutex> lock(data->mutex);
+    return *data->unifiedData_;
 }
 
 bool OH_UdmfData_HasType(OH_UdmfData* unifiedData, const char* type)
@@ -198,12 +209,7 @@ bool OH_UdmfData_HasType(OH_UdmfData* unifiedData, const char* type)
         LOG_ERROR(UDMF_CAPI, "Invalid unifiedData or type.");
         return false;
     }
-    UnifiedData nativeData;
-    {
-        std::lock_guard<std::mutex> lock(unifiedData->mutex);
-        nativeData = *unifiedData->unifiedData_;
-    }
-    return nativeData.HasTypeInEntries(type);
+    return GetUnifiedDataSnapshot(unifiedData).HasTypeInEntries(type);
 }
 
 char** OH_UdmfData_GetTypes(OH_UdmfData* unifiedData, unsigned int* count)
@@ -212,25 +218,37 @@ char** OH_UdmfData_GetTypes(OH_UdmfData* unifiedData, unsigned int* count)
         LOG_ERROR(UDMF_CAPI, "Invalid unifiedData or count.");
         return nullptr;
     }
-    UnifiedData nativeData;
-    {
-        std::lock_guard<std::mutex> lock(unifiedData->mutex);
-        if (unifiedData->typesArray != nullptr) {
-            LOG_DEBUG(UDMF_CAPI, "return cache value");
-            *count = unifiedData->typesCount;
-            return unifiedData->typesArray;
+    constexpr unsigned int maxAttempts = 3;
+    for (unsigned int attempt = 0; attempt < maxAttempts; ++attempt) {
+        UnifiedData snapshot;
+        uint64_t version;
+        {
+            std::lock_guard<std::mutex> lock(unifiedData->mutex);
+            if (unifiedData->typesArray != nullptr) {
+                LOG_DEBUG(UDMF_CAPI, "return cache value");
+                *count = unifiedData->typesCount;
+                return unifiedData->typesArray;
+            }
+            snapshot = *unifiedData->unifiedData_;
+            version = unifiedData->cacheVersion;
         }
-        nativeData = *unifiedData->unifiedData_;
+        // GetEntriesTypes takes native record locks. Keep the parent lock out of that call.
+        auto typeLabels = snapshot.GetEntriesTypes();
+        AddFileUriTypeIfContains(typeLabels);
+        std::lock_guard<std::mutex> lock(unifiedData->mutex);
+        if (unifiedData->typesArray == nullptr) {
+            if (version != unifiedData->cacheVersion) {
+                continue;
+            }
+            unifiedData->typesArray = NdkDataConversion::StrVectorToTypesArray(typeLabels);
+            unifiedData->typesCount = unifiedData->typesArray == nullptr ? 0 : typeLabels.size();
+        }
+        *count = unifiedData->typesCount;
+        return unifiedData->typesArray;
     }
-    std::vector<std::string> typeLabels = nativeData.GetEntriesTypes();
-    AddFileUriTypeIfContains(typeLabels);
-    std::lock_guard<std::mutex> lock(unifiedData->mutex);
-    if (unifiedData->typesArray == nullptr) {
-        unifiedData->typesArray = NdkDataConversion::StrVectorToTypesArray(typeLabels);
-        unifiedData->typesArray == nullptr ? unifiedData->typesCount = 0 : unifiedData->typesCount = typeLabels.size();
-    }
-    *count = unifiedData->typesCount;
-    return unifiedData->typesArray;
+    // Concurrent writers invalidated every snapshot. Do not publish stale types.
+    *count = 0;
+    return nullptr;
 }
 
 char** OH_UdmfRecord_GetTypes(OH_UdmfRecord* record, unsigned int* count)
@@ -497,14 +515,14 @@ int OH_Udmf_GetUnifiedData(const char* key, Udmf_Intention intention, OH_UdmfDat
         return UDMF_E_INVALID_PARAM;
     }
     QueryOption query = {.key = std::string(key), .intention = queryOptIntent};
+    std::shared_ptr<UnifiedData> result;
     if (Intention::UD_INTENTION_DRAG == queryOptIntent) {
-        if (UdmfClient::GetInstance().GetData(query, *(data->unifiedData_)) != E_OK) {
+        result = std::make_shared<UnifiedData>();
+        if (UdmfClient::GetInstance().GetData(query, *result) != E_OK) {
             LOG_ERROR(UDMF_CAPI, "get data error");
             return UDMF_ERR;
         }
-        return UDMF_E_OK;
-    }
-    if (UnifiedDataUtils::IsFileMangerIntention(UD_INTENTION_MAP.at(queryOptIntent))) {
+    } else if (UnifiedDataUtils::IsFileMangerIntention(UD_INTENTION_MAP.at(queryOptIntent))) {
         std::vector<UnifiedData> unifiedDataSet;
         auto ret = UdmfClient::GetInstance().GetBatchData(query, unifiedDataSet);
         if (ret != E_OK) {
@@ -513,10 +531,14 @@ int OH_Udmf_GetUnifiedData(const char* key, Udmf_Intention intention, OH_UdmfDat
         }
         if (unifiedDataSet.empty()) {
             return UDMF_E_OK;
-        } else {
-            data->unifiedData_ = std::make_shared<OHOS::UDMF::UnifiedData>(unifiedDataSet[0]);
         }
+        result = std::make_shared<UnifiedData>(std::move(unifiedDataSet.front()));
+    } else {
+        return UDMF_E_OK;
     }
+    std::unique_lock<std::mutex> lock(data->mutex);
+    data->unifiedData_.swap(result);
+    ClearUnifiedDataCache(data, std::move(lock));
     return UDMF_E_OK;
 }
 
@@ -584,7 +606,8 @@ int OH_Udmf_SetUnifiedData(Udmf_Intention intention, OH_UdmfData* unifiedData, c
     }
     CustomOption option = {.intention = customOptIntent};
     std::string keyStr;
-    int32_t status = UdmfClient::GetInstance().SetData(option, *(unifiedData->unifiedData_), keyStr);
+    auto nativeData = GetUnifiedDataSnapshot(unifiedData);
+    int32_t status = UdmfClient::GetInstance().SetData(option, nativeData, keyStr);
     if (status != E_OK) {
         LOG_ERROR(UDMF_CAPI, "Set data error, status = %{public}d", status);
         return UDMF_ERR;
@@ -634,7 +657,8 @@ int OH_Udmf_SetUnifiedDataByOptions(OH_UdmfOptions* options, OH_UdmfData* unifie
     }
     CustomOption option = {.intention = customOptIntent, .visibility = customOptVisibility};
     std::string keyStr;
-    int32_t ret = UdmfClient::GetInstance().SetData(option, *(unifiedData->unifiedData_), keyStr);
+    auto nativeData = GetUnifiedDataSnapshot(unifiedData);
+    int32_t ret = UdmfClient::GetInstance().SetData(option, nativeData, keyStr);
     if (ret != E_OK) {
         LOG_ERROR(UDMF_CAPI, "Set data error, ret = %{public}d", ret);
         return UDMF_ERR;
@@ -657,7 +681,8 @@ int OH_Udmf_UpdateUnifiedData(OH_UdmfOptions* options, OH_UdmfData* unifiedData)
         return UDMF_E_INVALID_PARAM;
     }
     QueryOption query = {.key = options->key};
-    int32_t ret = UdmfClient::GetInstance().UpdateData(query, *(unifiedData->unifiedData_));
+    auto nativeData = GetUnifiedDataSnapshot(unifiedData);
+    int32_t ret = UdmfClient::GetInstance().UpdateData(query, nativeData);
     if (ret != E_OK) {
         LOG_ERROR(UDMF_CAPI, "Updata error,ret = %{public}d", ret);
         return UDMF_ERR;
@@ -716,8 +741,8 @@ void OH_Udmf_DestroyDataArray(OH_UdmfData** dataArray, unsigned int dataSize)
         return;
     }
     for (unsigned int i = 0; i < dataSize; ++i) {
-        NdkDataConversion::DestroyStringArray((*dataArray)[i].typesArray, (*dataArray)[i].typesCount);
-        DestroyUnifiedRecordArray((*dataArray)[i].records, (*dataArray)[i].recordsCount);
+        auto &data = (*dataArray)[i];
+        ClearUnifiedDataCache(&data, std::unique_lock<std::mutex>(data.mutex));
     }
     delete[] *dataArray;
     *dataArray = nullptr;
@@ -1233,6 +1258,7 @@ int OH_UdmfProperty_GetExtrasIntParam(OH_UdmfProperty* properties, const char* k
         LOG_ERROR(UDMF_CAPI, "Invalid properties or key.");
         return defaultValue;
     }
+    std::lock_guard<std::mutex> lock(properties->mutex);
     return properties->properties_->extras.GetIntParam(key, defaultValue);
 }
 
@@ -1242,6 +1268,7 @@ const char* OH_UdmfProperty_GetExtrasStringParam(OH_UdmfProperty* properties, co
         LOG_ERROR(UDMF_CAPI, "Invalid properties or key.");
         return nullptr;
     }
+    std::lock_guard<std::mutex> lock(properties->mutex);
     properties->extraStr = properties->properties_->extras.GetStringParam(key);
     return properties->extraStr.c_str();
 }

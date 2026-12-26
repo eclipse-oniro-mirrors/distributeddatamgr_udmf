@@ -28,6 +28,24 @@ namespace UDMF {
 constexpr int64_t NO_ERROR = 0;
 constexpr int64_t ERR_INIT_FAILED = -1;
 
+static bool ParseDetails(const CRecord &record, std::map<std::string, std::string> &details)
+{
+    if (record.keys.size == 0 && record.values.size == 0) {
+        return true;
+    }
+    if (record.keys.size != record.values.size || record.keys.size < 0 ||
+        record.keys.size > Utils::MAX_COLLECTION_SIZE || record.keys.head == nullptr || record.values.head == nullptr) {
+        return false;
+    }
+    for (int64_t i = 0; i < record.keys.size; ++i) {
+        if (record.keys.head[i] == nullptr || record.values.head[i] == nullptr) {
+            return false;
+        }
+        details[record.keys.head[i]] = record.values.head[i];
+    }
+    return true;
+}
+
 extern "C" {
 int64_t FfiUDMFUnifiedRecordConstructor()
 {
@@ -49,6 +67,9 @@ int64_t FfiUDMFUnifiedRecordConstructorwithOnlyType(const char *type)
 
 int64_t FfiUDMFUnifiedRecordConstructorwithType(const char *type, CJValueType value)
 {
+    if (value.tag == BYTEARRAY && !IsValidByteArray(value.byteArray)) {
+        return ERR_INIT_FAILED;
+    }
     auto nativeCJUnifiedRecord = FFIData::Create<CUnifiedRecord>(type, value);
     if (nativeCJUnifiedRecord == nullptr) {
         return -1;
@@ -108,20 +129,15 @@ CRecord FfiUDMFFileGetDetails(int64_t id)
 
 int64_t FfiUDMFFileSetDetails(int64_t id, CRecord record)
 {
-    if (record.keys.size != record.values.size) {
-        LOGE("Param error. The number of key and value mismatch.");
-        return ERR_INIT_FAILED;
-    }
     auto instance = FFIData::GetData<CUnifiedRecord>(id);
     if (instance == nullptr) {
         LOGE("Get unifiedRecord failed. Instance is null.");
         return ERR_INIT_FAILED;
     }
     std::map<std::string, std::string> details;
-    for (int64_t i = 0; i < record.keys.size; i++) {
-        std::string key{record.keys.head[i]};
-        std::string value{record.values.head[i]};
-        details[key] = value;
+    if (!ParseDetails(record, details)) {
+        LOGE("Invalid record details.");
+        return ERR_INIT_FAILED;
     }
     instance->SetFileDetails(details);
     return NO_ERROR;
@@ -182,20 +198,15 @@ CRecord FfiUDMFTextGetDetails(int64_t id)
 
 int64_t FfiUDMFTextSetDetails(int64_t id, CRecord record)
 {
-    if (record.keys.size != record.values.size) {
-        LOGE("Param error. The number of key and value mismatch.");
-        return ERR_INIT_FAILED;
-    }
     auto instance = FFIData::GetData<CUnifiedRecord>(id);
     if (instance == nullptr) {
         LOGE("Get unifiedRecord failed. Instance is null.");
         return ERR_INIT_FAILED;
     }
     std::map<std::string, std::string> details;
-    for (int64_t i = 0; i < record.keys.size; i++) {
-        std::string key{record.keys.head[i]};
-        std::string value{record.values.head[i]};
-        details[key] = value;
+    if (!ParseDetails(record, details)) {
+        LOGE("Invalid record details.");
+        return ERR_INIT_FAILED;
     }
     instance->SetTextDetails(details);
     return NO_ERROR;
@@ -308,10 +319,6 @@ FFI_EXPORT void FfiUDMFFreeCRecord(CRecord *record)
     }
     Utils::FreeCArrString(record->keys);
     Utils::FreeCArrString(record->values);
-    record->keys.head = nullptr;
-    record->keys.size = 0;
-    record->values.head = nullptr;
-    record->values.size = 0;
 }
 }
 } // namespace UDMF

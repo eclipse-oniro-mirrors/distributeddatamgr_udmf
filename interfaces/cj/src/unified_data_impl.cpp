@@ -119,22 +119,6 @@ bool CUnifiedData::HasType(const char *type)
     return unifiedData_->HasType(type);
 }
 
-static CArrString StringVectorToArray(std::vector<std::string> vector)
-{
-    if (vector.size() == 0) {
-        return CArrString {};
-    }
-    char **head = static_cast<char**>(malloc(vector.size() * sizeof(char*)));
-    if (head == nullptr) {
-        return CArrString {};
-    }
-    for (unsigned long i = 0; i < vector.size(); i++) {
-        head[i] = Utils::MallocCString(vector[i]);
-    }
-    CArrString stringArray = {head, vector.size()};
-    return stringArray;
-}
-
 CArrString CUnifiedData::GetTypes()
 {
     std::vector<std::string> types;
@@ -142,7 +126,7 @@ CArrString CUnifiedData::GetTypes()
         std::lock_guard<std::mutex> lock(mutex_);
         types = unifiedData_->GetTypesLabels();
     }
-    return StringVectorToArray(types);
+    return Utils::StringVectorToArray(std::move(types));
 }
 } // namespace UDMF
 } // namespace OHOS
