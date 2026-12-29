@@ -15,7 +15,10 @@
 #define LOG_TAG "UnifiedDataHelper"
 #include "unified_data_helper.h"
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cinttypes>
+#include <cstdio>
 #include "common_func.h"
 #include "directory_ex.h"
 #include "file_ex.h"
@@ -34,7 +37,6 @@ namespace UDMF {
 constexpr mode_t MODE = 0700;
 static constexpr int64_t MAX_IPC_RAW_DATA_SIZE = 127 * 1024 * 1024;
 static constexpr int64_t MAX_SA_DRAG_RECORD_SIZE  = 15 * 1024 * 1024 + 512 * 1024;
-constexpr const char *TEMP_UNIFIED_DATA_ROOT_PATH = "data/storage/el2/base/temp/udata";
 constexpr const char *TEMP_UNIFIED_DATA_SUFFIX = ".ud";
 std::string UnifiedDataHelper::rootPath_ = "";
 
@@ -85,6 +87,9 @@ bool UnifiedDataHelper::ExceedKVSizeLimit(UnifiedData &data)
 {
     int64_t totalSize = 0;
     for (const auto &record : data.GetRecords()) {
+        if (record == nullptr) {
+            continue;
+        }
         auto recordSize = record->GetSize() + record->GetValidatedHtmlUrisSize();
         if (recordSize > MAX_SA_DRAG_RECORD_SIZE) {
             LOG_INFO(UDMF_FRAMEWORK, "Exceeded 15.5M record limit, recordSize:%{public}" PRId64 "!", recordSize);
@@ -107,9 +112,7 @@ bool UnifiedDataHelper::IsTempUData(UnifiedData &data)
 void UnifiedDataHelper::CreateDirIfNotExist(const std::string& dirPath, const mode_t& mode)
 {
     if (OHOS::FileExists(dirPath)) {
-        if (!OHOS::ForceRemoveDirectory(dirPath)) {
-            LOG_ERROR(UDMF_FRAMEWORK, "remove dir failed, errno: %{public}d.", errno);
-        }
+        return;
     }
     bool success = OHOS::ForceCreateDirectory(dirPath);
     if (!success) {
@@ -145,15 +148,23 @@ bool UnifiedDataHelper::Pack(UnifiedData &data)
     Summary summary;
     GetSummary(data, summary);
 
-    int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>
-                    (std::chrono::system_clock::now().time_since_epoch()).count();
-    CreateDirIfNotExist(GetRootPath(), MODE);
-    std::string filePath = GetRootPath() + std::to_string(now) + TEMP_UNIFIED_DATA_SUFFIX;
+    auto dir = GetRootPath();
+    CreateDirIfNotExist(dir, MODE);
+    if (!dir.empty() && dir.back() != '/') {
+        dir += '/';
+    }
+    const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+    static std::atomic<uint64_t> sequence {0};
+    std::string filePath = dir + std::to_string(now) + "_" + std::to_string(sequence++) + TEMP_UNIFIED_DATA_SUFFIX;
     if (!SaveUDataToFile(filePath, data)) {
         LOG_ERROR(UDMF_FRAMEWORK, "fail to save unified data to file");
         return false;
     }
     std::string uri = AppFileService::CommonFunc::GetUriFromPath(filePath);
+    if (uri.empty()) {
+        std::remove(filePath.c_str());
+        return false;
+    }
     std::vector<std::shared_ptr<UnifiedRecord>> records {};
     records.emplace_back(CreateTempFileRecord(uri, summary));
     data.SetRecords(records);
@@ -163,7 +174,7 @@ bool UnifiedDataHelper::Pack(UnifiedData &data)
 bool UnifiedDataHelper::Unpack(UnifiedData &data)
 {
     UnifiedData tempData;
-    if (!TempUDataLoader::Decode(data, tempData)) {
+    if (!TempUDataLoader::Decode(data, tempData, 0, GetRootPath())) {
         LOG_ERROR(UDMF_FRAMEWORK, "Fail to load udata from file!");
         return false;
     }
@@ -177,24 +188,26 @@ bool UnifiedDataHelper::SaveUDataToFile(const std::string &dataFile, UnifiedData
     std::vector<uint8_t> dataBytes;
     auto recordTlv = TLVObject(dataBytes);
 
-    std::FILE *file = fopen(dataFile.c_str(), "w+");
+    std::FILE *file = fopen(dataFile.c_str(), "w+x");
     if (file == nullptr) {
         LOG_ERROR(UDMF_FRAMEWORK, "failed to open file: errno is %{public}d", errno);
         return false;
     }
     recordTlv.SetFile(file);
     UdmfConversion::InitValueObject(data);
-    if (!TLVUtil::Writing(data, recordTlv, TAG::TAG_UNIFIED_DATA)) {
-        LOG_ERROR(UDMF_FRAMEWORK, "TLV Writing failed!");
-        return TempUDataLoader::FileClose(file, false);
+    bool written = TLVUtil::Writing(data, recordTlv, TAG::TAG_UNIFIED_DATA);
+    if (!TempUDataLoader::FileClose(file, written)) {
+        LOG_ERROR(UDMF_FRAMEWORK, "TLV writing or closing failed!");
+        std::remove(dataFile.c_str());
+        return false;
     }
-    return TempUDataLoader::FileClose(file, true);
+    return true;
 }
 
 std::string UnifiedDataHelper::GetRootPath()
 {
     if (rootPath_ == "") {
-        return TEMP_UNIFIED_DATA_ROOT_PATH;
+        return TempUDataLoader::defaultRoot;
     }
     return rootPath_;
 }
@@ -210,6 +223,9 @@ int32_t UnifiedDataHelper::ProcessBigData(UnifiedData &data, Intention intention
     }
     int64_t dataSize = 0;
     for (const auto &record : data.GetRecords()) {
+        if (record == nullptr) {
+            continue;
+        }
         auto recordSize = record->GetSize() + record->GetValidatedHtmlUrisSize();
         if (recordSize > MAX_SA_DRAG_RECORD_SIZE) {
             LOG_ERROR(UDMF_FRAMEWORK, "Exceeded KV record limit, recordSize:%{public}" PRId64 "!", recordSize);
@@ -232,15 +248,15 @@ void ProcessTypeId(const ValueType &value, std::string &typeId)
         return;
     }
     auto object = std::get<std::shared_ptr<Object>>(value);
-    if (object->value_.find(UNIFORM_DATA_TYPE) == object->value_.end()) {
+    std::string uniformType;
+    if (object == nullptr || !object->GetValue(UNIFORM_DATA_TYPE, uniformType)) {
         return;
     }
     if (object->value_.find(APPLICATION_DEFINED_RECORD_MARK) != object->value_.end()) {
         typeId = UtdUtils::GetUtdIdFromUtdEnum(APPLICATION_DEFINED_RECORD);
-    } else if (std::get<std::string>(object->value_[UNIFORM_DATA_TYPE]) == GENERAL_FILE_URI &&
-        object->value_.find(FILE_TYPE) != object->value_.end()) {
-        std::string fileType = std::get<std::string>(object->value_[FILE_TYPE]);
-        if (!fileType.empty()) {
+    } else if (uniformType == GENERAL_FILE_URI) {
+        std::string fileType;
+        if (object->GetValue(FILE_TYPE, fileType) && !fileType.empty()) {
             typeId = fileType;
         }
     }

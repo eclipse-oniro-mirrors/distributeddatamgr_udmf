@@ -90,11 +90,10 @@ HWTEST_F(CopyFileTest, Copy002, TestSize.Level1)
 {
     std::string srcUri = "test_src.txt";
     std::string destUri = "test_dest.txt";
-    auto record = std::make_shared<UnifiedRecord>();
     auto request = std::make_shared<UdmfAsyncClient::Request>(GetDataParams {});
     UdmfCopyFile::CopyContext context(request);
 
-    bool result = UdmfCopyFile::GetInstance().CopyFile(srcUri, destUri, record, context);
+    bool result = UdmfCopyFile::GetInstance().CopyFile(srcUri, destUri, context);
     EXPECT_TRUE(result);
     EXPECT_EQ(context.status, E_OK);
 }
@@ -149,6 +148,35 @@ HWTEST_F(CopyFileTest, HandleRecord001, TestSize.Level1)
     bool result = UdmfCopyFile::GetInstance().HandleRecord(record, context);
     ASSERT_TRUE(result);
     ASSERT_EQ(context.processedData->GetRecords().size(), 1);
+}
+
+HWTEST_F(CopyFileTest, EmbeddedUrisKeepOneRecordAndOnlyUpdateSuccessfulCopies, TestSize.Level1)
+{
+    auto request = std::make_shared<UdmfAsyncClient::Request>(GetDataParams {});
+    request->destUri = "/destination";
+    auto object = std::make_shared<Object>();
+    object->value_[HTML_CONTENT] = std::string("a.jpg b.jpg c.jpg");
+    auto record = std::make_shared<UnifiedRecord>(HTML, object);
+    record->SetUris({{"a.jpg", "/src/a.jpg", "", 0}, {"b.jpg", "/src/b.jpg", "", 6},
+        {"c.jpg", "/src/c.jpg", "", 12}});
+    request->data->AddRecord(record);
+    UdmfCopyFile::CopyContext context(request);
+    auto &copier = UdmfCopyFile::GetInstance();
+    ASSERT_TRUE(copier.HandleRecord(record, context));
+    int copies = 0;
+    g_onCopy = [&copies] { return ++copies == 2 ? 1 : 0; };
+    copier.HandleUris(context);
+    g_onCopy = nullptr;
+    EXPECT_EQ(copies, 3);
+    EXPECT_EQ(context.status, E_COPY_FILE_FAILED);
+    ASSERT_EQ(context.processedData->GetRecords().size(), 1u);
+    EXPECT_EQ(context.processedData->GetRecordAt(0), record);
+    EXPECT_EQ(object->value_.count(ORI_URI), 0u);
+    const auto uris = record->GetUris();
+    ASSERT_EQ(uris.size(), 3u);
+    EXPECT_EQ(uris[0].dfsUri, "/destination/a.jpg");
+    EXPECT_TRUE(uris[1].dfsUri.empty());
+    EXPECT_EQ(uris[2].dfsUri, "/destination/c.jpg");
 }
 
 /**
@@ -259,7 +287,7 @@ HWTEST_F(CopyFileTest, CancelWithoutProgress_StopsCurrentCopyOnce, TestSize.Leve
         return 204; // DFS canceled.
     };
     UdmfCopyFile::CopyContext context(request);
-    EXPECT_FALSE(UdmfCopyFile::GetInstance().CopyFile("src", "dst", std::make_shared<UnifiedRecord>(), context));
+    EXPECT_FALSE(UdmfCopyFile::GetInstance().CopyFile("src", "dst", context));
     EXPECT_EQ(context.status, E_COPY_CANCELED);
     EXPECT_EQ(count.load(), 1);
     g_onCopy = nullptr;
@@ -296,11 +324,10 @@ HWTEST_F(CopyFileTest, CopyFileWithProgress001, TestSize.Level1)
 {
     std::string srcUri = "test_src.txt";
     std::string destUri = "test_dest.txt";
-    auto record = std::make_shared<UnifiedRecord>();
     auto request = std::make_shared<UdmfAsyncClient::Request>(GetDataParams {});
     UdmfCopyFile::CopyContext context(request);
     
-    bool result = UdmfCopyFile::GetInstance().CopyFile(srcUri, destUri, record, context);
+    bool result = UdmfCopyFile::GetInstance().CopyFile(srcUri, destUri, context);
     EXPECT_TRUE(result);
 }
 

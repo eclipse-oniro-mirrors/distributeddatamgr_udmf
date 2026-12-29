@@ -58,54 +58,71 @@ File::File(UDType type, ValueType value) : UnifiedRecord(type, value)
 
 int64_t File::GetSize()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return static_cast<int64_t>(this->oriUri_.size() + this->remoteUri_.size() +
         UnifiedDataUtils::GetDetailsSize(this->details_)) + GetInnerEntriesSize();
 }
 
 std::string File::GetUri() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->oriUri_;
 }
 
 void File::SetUri(const std::string &uri)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     this->oriUri_ = uri;
     if (std::holds_alternative<std::shared_ptr<Object>>(value_)) {
         auto object = std::get<std::shared_ptr<Object>>(value_);
+        if (object == nullptr) {
+            return;
+        }
         object->value_[ORI_URI] = oriUri_;
     }
 }
 
 std::string File::GetRemoteUri() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->remoteUri_;
 }
 
 void File::SetRemoteUri(const std::string &uri)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     this->remoteUri_ = uri;
     if (std::holds_alternative<std::shared_ptr<Object>>(value_)) {
         auto object = std::get<std::shared_ptr<Object>>(value_);
+        if (object == nullptr) {
+            return;
+        }
         object->value_[REMOTE_URI] = remoteUri_;
     }
 }
 
 void File::SetDetails(UDDetails &variantMap)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     this->details_ = variantMap;
     if (std::holds_alternative<std::shared_ptr<Object>>(value_)) {
         auto object = std::get<std::shared_ptr<Object>>(value_);
+        if (object == nullptr) {
+            return;
+        }
         object->value_[DETAILS] = ObjectUtils::ConvertToObject(details_);
     }
 }
 
 UDDetails File::GetDetails() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->details_;
 }
 
 void File::InitObject()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!std::holds_alternative<std::shared_ptr<Object>>(value_)) {
         auto value = value_;
         value_ = std::make_shared<Object>();
@@ -131,11 +148,13 @@ void File::InitObject()
 
 uint32_t File::GetUriAuthorizationPolicyMask() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return uriAuthorizationPolicyMask_;
 }
 
 void File::SetUriAuthorizationPolicyMask(uint32_t uriAuthorizationPolicyMask)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     hasUriAuthorizationPolicyMask_ = true;
     uriAuthorizationPolicyMask_ = UriPermissionUtil::NormalizeMask(uriAuthorizationPolicyMask);
     if (std::holds_alternative<std::shared_ptr<Object>>(value_)) {

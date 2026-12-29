@@ -351,12 +351,14 @@ bool ITypesUtil::Unmarshalling(std::map<K, V> &val, MessageParcel &parcel)
         return false;
     }
 
+    std::map<K, V> decoded;
     for (int32_t i = 0; i < size; i++) {
         K key;
-        if ((!ITypesUtil::Unmarshalling(key, parcel)) || (!ITypesUtil::Unmarshalling(val[key], parcel))) {
+        if (!ITypesUtil::Unmarshalling(key, parcel) || !ITypesUtil::Unmarshalling(decoded[key], parcel)) {
             return false;
         }
     }
+    val.swap(decoded);
     return true;
 }
 

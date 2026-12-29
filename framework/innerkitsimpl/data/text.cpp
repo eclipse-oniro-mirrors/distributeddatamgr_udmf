@@ -43,11 +43,13 @@ Text::Text(UDType type, ValueType value) : UnifiedRecord(type, value)
 
 int64_t Text::GetSize()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return static_cast<int64_t>(UnifiedDataUtils::GetDetailsSize(this->details_)) + GetInnerEntriesSize();
 }
 
 void Text::SetDetails(UDDetails &variantMap)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     this->details_ = variantMap;
     if (std::holds_alternative<std::shared_ptr<Object>>(value_)) {
         auto object = std::get<std::shared_ptr<Object>>(value_);
@@ -59,11 +61,13 @@ void Text::SetDetails(UDDetails &variantMap)
 
 UDDetails Text::GetDetails() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->details_;
 }
 
 void Text::InitObject()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!std::holds_alternative<std::shared_ptr<Object>>(value_)) {
         auto value = value_;
         value_ = std::make_shared<Object>();

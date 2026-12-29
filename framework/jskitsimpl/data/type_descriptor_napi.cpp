@@ -49,7 +49,8 @@ napi_value TypeDescriptorNapi::New(napi_env env, napi_callback_info info)
     auto *descriptorNapi = new (std::nothrow) TypeDescriptorNapi();
     ASSERT_ERR(ctxt->env, descriptorNapi != nullptr, Status::E_ERROR, "no memory for descriptorNapi!");
     descriptorNapi->value_ = std::make_shared<TypeDescriptor>();
-    ASSERT_CALL(ctxt->env, napi_wrap(env, ctxt->self, descriptorNapi, Destructor, nullptr, nullptr), descriptorNapi);
+    ASSERT_CALL(env, napi_wrap_s(env, ctxt->self, descriptorNapi, Destructor, nullptr, &TYPE_DESCRIPTOR_TAG, nullptr),
+        descriptorNapi);
     return ctxt->self;
 }
 
@@ -66,7 +67,7 @@ void TypeDescriptorNapi::NewInstance(napi_env env, std::shared_ptr<TypeDescripto
     LOG_DEBUG(UDMF_KITS_NAPI, "TypeDescriptorNapi create NewInstance");
     ASSERT_CALL_VOID(env, napi_new_instance(env, Constructor(env), 0, nullptr, &out));
     TypeDescriptorNapi *descriptorNapi = nullptr;
-    ASSERT_CALL_VOID(env, napi_unwrap(env, out, reinterpret_cast<void **>(&descriptorNapi)));
+    ASSERT_CALL_VOID(env, napi_unwrap_s(env, out, &TYPE_DESCRIPTOR_TAG, reinterpret_cast<void **>(&descriptorNapi)));
     ASSERT_ERR_VOID(env, descriptorNapi != nullptr, Status::E_ERROR, "unwrap typeDescriptorNapi failed!");
     descriptorNapi->value_ = in;
 }
@@ -75,8 +76,8 @@ TypeDescriptorNapi *TypeDescriptorNapi::GetDescriptorNapi(napi_env env, napi_cal
                                                           std::shared_ptr<ContextBase> &ctxt)
 {
     LOG_DEBUG(UDMF_KITS_NAPI, "GetDescriptorNapi");
-    ctxt->GetCbInfoSync(env, info);
-    ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
+    ctxt->GetCbInfoSync(env, info, nullptr, &TYPE_DESCRIPTOR_TAG);
+    ASSERT_ERR(env, ctxt->status == napi_ok, E_INVALID_PARAMETERS, "Invalid descriptor");
     return static_cast<TypeDescriptorNapi *>(ctxt->native);
 }
 
@@ -94,8 +95,9 @@ napi_value TypeDescriptorNapi::BelongsTo(napi_env env, napi_callback_info info)
             Status::E_INVALID_PARAMETERS, "Parameter error: parameter type type must be string");
     };
 
-    ctxt->GetCbInfoSync(env, info, input);
+    ctxt->GetCbInfoSync(env, info, input, &TYPE_DESCRIPTOR_TAG);
     ASSERT_NULL(!ctxt->isThrowError, "BelongsTo Exit");
+    ASSERT_ERR(env, ctxt->status == napi_ok, Status::E_INVALID_PARAMETERS, "Invalid descriptor");
     bool checkRet = false;
     Status status = reinterpret_cast<TypeDescriptorNapi*>(ctxt->native)->value_->BelongsTo(typeId, checkRet);
     ASSERT_ERR(ctxt->env, status == E_OK, status, "invalid arguments!");
@@ -117,8 +119,9 @@ napi_value TypeDescriptorNapi::IsLowerLevelType(napi_env env, napi_callback_info
             Status::E_INVALID_PARAMETERS, "Parameter error: parameter type type must be string");
     };
 
-    ctxt->GetCbInfoSync(env, info, input);
+    ctxt->GetCbInfoSync(env, info, input, &TYPE_DESCRIPTOR_TAG);
     ASSERT_NULL(!ctxt->isThrowError, "IsLowerLevelType Exit");
+    ASSERT_ERR(env, ctxt->status == napi_ok, Status::E_INVALID_PARAMETERS, "Invalid descriptor");
     bool checkRet = false;
     Status status = reinterpret_cast<TypeDescriptorNapi*>(ctxt->native)->value_->IsLowerLevelType(typeId, checkRet);
     ASSERT_ERR(ctxt->env, status == E_OK, status, "invalid arguments!");
@@ -140,8 +143,9 @@ napi_value TypeDescriptorNapi::IsHigherLevelType(napi_env env, napi_callback_inf
             Status::E_INVALID_PARAMETERS, "Parameter error: parameter field type must be string");
     };
 
-    ctxt->GetCbInfoSync(env, info, input);
+    ctxt->GetCbInfoSync(env, info, input, &TYPE_DESCRIPTOR_TAG);
     ASSERT_NULL(!ctxt->isThrowError, "IsHigherLevelType Exit");
+    ASSERT_ERR(env, ctxt->status == napi_ok, Status::E_INVALID_PARAMETERS, "Invalid descriptor");
     bool checkRet = false;
     Status status = reinterpret_cast<TypeDescriptorNapi*>(ctxt->native)->value_->IsHigherLevelType(typeId, checkRet);
     ASSERT_ERR(ctxt->env, status == E_OK, status, "invalid arguments!");
@@ -163,8 +167,9 @@ napi_value TypeDescriptorNapi::Equals(napi_env env, napi_callback_info info)
             "Parameter error: parameter typeDescriptor type must be TypeDescriptor");
     };
 
-    ctxt->GetCbInfoSync(env, info, input);
+    ctxt->GetCbInfoSync(env, info, input, &TYPE_DESCRIPTOR_TAG);
     ASSERT_NULL(!ctxt->isThrowError, "Equals Exit");
+    ASSERT_ERR(env, ctxt->status == napi_ok, Status::E_INVALID_PARAMETERS, "Invalid descriptor");
     bool equalsRet = reinterpret_cast<TypeDescriptorNapi*>(ctxt->native)->value_->Equals(typeDescriptor);
     napi_get_boolean(env, equalsRet, &ctxt->output);
     return ctxt->output;
@@ -265,7 +270,7 @@ napi_value TypeDescriptorNapi::SetTypeId(napi_env env, napi_callback_info info)
         ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok,
             Status::E_INVALID_PARAMETERS, "Parameter error: parameter typeId type must be string");
     };
-    ctxt->GetCbInfo(env, info, input);
+    ctxt->GetCbInfo(env, info, input, false, &TYPE_DESCRIPTOR_TAG);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
     auto descriptorNapi = static_cast<TypeDescriptorNapi *>(ctxt->native);
     ASSERT_ERR(ctxt->env, (descriptorNapi != nullptr && descriptorNapi->value_ != nullptr),
@@ -285,7 +290,7 @@ napi_value TypeDescriptorNapi::SetBelongingToTypes(napi_env env, napi_callback_i
         ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok,
             Status::E_INVALID_PARAMETERS, "Parameter error: parameter belongingTypes type must be array");
     };
-    ctxt->GetCbInfo(env, info, input);
+    ctxt->GetCbInfo(env, info, input, false, &TYPE_DESCRIPTOR_TAG);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
     auto descriptorNapi = static_cast<TypeDescriptorNapi *>(ctxt->native);
     ASSERT_ERR(ctxt->env, (descriptorNapi != nullptr && descriptorNapi->value_ != nullptr),
@@ -305,7 +310,7 @@ napi_value TypeDescriptorNapi::SetDescription(napi_env env, napi_callback_info i
         ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok,
             Status::E_INVALID_PARAMETERS, "Parameter error: parameter description type must be string");
     };
-    ctxt->GetCbInfo(env, info, input);
+    ctxt->GetCbInfo(env, info, input, false, &TYPE_DESCRIPTOR_TAG);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
     auto descriptorNapi = static_cast<TypeDescriptorNapi *>(ctxt->native);
     ASSERT_ERR(ctxt->env, (descriptorNapi != nullptr && descriptorNapi->value_ != nullptr),
@@ -325,7 +330,7 @@ napi_value TypeDescriptorNapi::SetReferenceURL(napi_env env, napi_callback_info 
         ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok,
             Status::E_INVALID_PARAMETERS, "Parameter error: parameter referenceURL type must be string");
     };
-    ctxt->GetCbInfo(env, info, input);
+    ctxt->GetCbInfo(env, info, input, false, &TYPE_DESCRIPTOR_TAG);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
     auto descriptorNapi = static_cast<TypeDescriptorNapi *>(ctxt->native);
     ASSERT_ERR(ctxt->env, (descriptorNapi != nullptr && descriptorNapi->value_ != nullptr),
@@ -345,7 +350,7 @@ napi_value TypeDescriptorNapi::SetIconFile(napi_env env, napi_callback_info info
         ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok,
             Status::E_INVALID_PARAMETERS, "Parameter error: parameter iconFile type must be string");
     };
-    ctxt->GetCbInfo(env, info, input);
+    ctxt->GetCbInfo(env, info, input, false, &TYPE_DESCRIPTOR_TAG);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
     auto descriptorNapi = static_cast<TypeDescriptorNapi *>(ctxt->native);
     ASSERT_ERR(ctxt->env, (descriptorNapi != nullptr && descriptorNapi->value_ != nullptr),
@@ -365,7 +370,7 @@ napi_value TypeDescriptorNapi::SetFilenameExtensions(napi_env env, napi_callback
         ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok,
             Status::E_INVALID_PARAMETERS, "Parameter error: parameter filenameExtensions type must be string array");
     };
-    ctxt->GetCbInfo(env, info, input);
+    ctxt->GetCbInfo(env, info, input, false, &TYPE_DESCRIPTOR_TAG);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
     auto descriptorNapi = static_cast<TypeDescriptorNapi *>(ctxt->native);
     ASSERT_ERR(ctxt->env, (descriptorNapi != nullptr && descriptorNapi->value_ != nullptr),
@@ -385,7 +390,7 @@ napi_value TypeDescriptorNapi::SetMimeTypes(napi_env env, napi_callback_info inf
         ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok,
             Status::E_INVALID_PARAMETERS, "Parameter error: parameter mimeTypes type must be string array");
     };
-    ctxt->GetCbInfo(env, info, input);
+    ctxt->GetCbInfo(env, info, input, false, &TYPE_DESCRIPTOR_TAG);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
     auto descriptorNapi = static_cast<TypeDescriptorNapi *>(ctxt->native);
     ASSERT_ERR(ctxt->env, (descriptorNapi != nullptr && descriptorNapi->value_ != nullptr),

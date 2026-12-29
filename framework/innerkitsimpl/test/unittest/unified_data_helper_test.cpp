@@ -23,7 +23,6 @@
 #include "temp_udata_loader.h"
 #include "udmf_capi_common.h"
 #include "unified_data_helper.h"
-#include "file_uri.h"
 #include "unified_meta.h"
 #include "file.h"
 #include "folder.h"
@@ -148,11 +147,11 @@ HWTEST_F(UnifiedDataHelperTest, SaveUDataToFile001, TestSize.Level1)
 HWTEST_F(UnifiedDataHelperTest, SaveUDataToFile002, TestSize.Level1)
 {
     LOG_INFO(UDMF_TEST, "SaveUDataToFile002 begin.");
-    const std::string dataFile = "data/test";
+    const std::string dataFile = "data/udmf_test_" + std::to_string(getpid()) + ".ud";
     UnifiedData data;
-    UnifiedDataHelper unifiedDataHelper;
-    bool ret = unifiedDataHelper.SaveUDataToFile(dataFile, data);
-    EXPECT_TRUE(ret);
+    ASSERT_TRUE(UnifiedDataHelper::SaveUDataToFile(dataFile, data));
+    EXPECT_FALSE(UnifiedDataHelper::SaveUDataToFile(dataFile, data));
+    EXPECT_EQ(unlink(dataFile.c_str()), 0);
     LOG_INFO(UDMF_TEST, "SaveUDataToFile002 end.");
 }
 
@@ -173,16 +172,14 @@ HWTEST_F(UnifiedDataHelperTest, GetRootPath001, TestSize.Level1)
 
 /**
 * @tc.name: FileClose001
-* @tc.desc: Abnormal testcase of FileClose, the file is null
+* @tc.desc: Close a valid temporary file independently of other tests
 * @tc.type: FUNC
 */
 HWTEST_F(UnifiedDataHelperTest, FileClose001, TestSize.Level1)
 {
     LOG_INFO(UDMF_TEST, "FileClose001 begin.");
-    const std::string dataFile = "data/test";
-    AppFileService::ModuleFileUri::FileUri fileUri(dataFile);
-    std::string path = fileUri.GetRealPath();
-    std::FILE *file = fopen(path.c_str(), "r");
+    std::FILE *file = std::tmpfile();
+    ASSERT_NE(file, nullptr);
     bool status = TempUDataLoader::FileClose(file, true);
     EXPECT_TRUE(status);
     LOG_INFO(UDMF_TEST, "FileClose001 end.");

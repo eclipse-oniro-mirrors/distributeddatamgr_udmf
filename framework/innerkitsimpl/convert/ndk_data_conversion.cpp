@@ -96,6 +96,17 @@ char** NdkDataConversion::StrVectorToTypesArray(const std::vector<std::string>& 
     return typesArray;
 }
 
+std::shared_ptr<char *[]> NdkDataConversion::CreateSharedTypesArray(const std::vector<std::string>& types)
+{
+    auto array = StrVectorToTypesArray(types);
+    if (array == nullptr) {
+        return nullptr;
+    }
+    return std::shared_ptr<char *[]>(array, [count = static_cast<unsigned int>(types.size())](char** data) mutable {
+        DestroyStringArray(data, count);
+    });
+}
+
 void NdkDataConversion::DestroyStringArray(char**& bufArray, unsigned int& count)
 {
     if (bufArray == nullptr) {

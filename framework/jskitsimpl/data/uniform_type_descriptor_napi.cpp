@@ -43,7 +43,7 @@ napi_value UniformTypeDescriptorNapi::UniformTypeDescriptorInit(napi_env env, na
 napi_value UniformTypeDescriptorNapi::CreateUniformDataType(napi_env env)
 {
     napi_value uniformDataType = nullptr;
-    napi_create_object(env, &uniformDataType);
+    NAPI_CALL(env, napi_create_object(env, &uniformDataType));
     auto allUtdTypes = UtdUtils::GetUtdTypes();
     for (auto utdType : allUtdTypes) {
         SetNamedProperty(env, uniformDataType, utdType.UtdEnumName, utdType.UtdId);

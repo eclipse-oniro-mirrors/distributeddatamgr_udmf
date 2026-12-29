@@ -31,7 +31,9 @@ ApplicationDefinedRecord::ApplicationDefinedRecord(std::string type, std::vector
     : UnifiedRecord(APPLICATION_DEFINED_RECORD)
 {
     this->applicationDefinedType = std::move(type);
-    this->rawData_ = std::move(data);
+    if (data.size() <= INT32_MAX) {
+        this->rawData_ = std::move(data);
+    }
     SetUtdId(this->applicationDefinedType);
 }
 
@@ -43,6 +45,9 @@ ApplicationDefinedRecord::ApplicationDefinedRecord(UDType type, ValueType value)
         rawData_ = std::get<std::vector<uint8_t>>(value);
     } else if (std::holds_alternative<std::shared_ptr<Object>>(value)) {
         auto object = std::get<std::shared_ptr<Object>>(value);
+        if (object == nullptr) {
+            return;
+        }
         object->GetValue(UNIFORM_DATA_TYPE, applicationDefinedType);
         object->GetValue(ARRAY_BUFFER, rawData_);
     }
@@ -54,34 +59,48 @@ ApplicationDefinedRecord::ApplicationDefinedRecord(UDType type, ValueType value)
 
 int64_t ApplicationDefinedRecord::GetSize()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return static_cast<int64_t>(rawData_.size()) + GetInnerEntriesSize();
 }
 
 std::string ApplicationDefinedRecord::GetApplicationDefinedType() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->applicationDefinedType;
 }
 
 void ApplicationDefinedRecord::SetApplicationDefinedType(const std::string &type)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     this->applicationDefinedType = type;
     SetUtdId(this->applicationDefinedType);
     if (std::holds_alternative<std::shared_ptr<Object>>(value_)) {
         auto object = std::get<std::shared_ptr<Object>>(value_);
+        if (object == nullptr) {
+            return;
+        }
         object->value_[UNIFORM_DATA_TYPE] = applicationDefinedType;
     }
 }
 
 std::vector<uint8_t> ApplicationDefinedRecord::GetRawData() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->rawData_;
 }
 
 void ApplicationDefinedRecord::SetRawData(const std::vector<uint8_t> &rawData)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    if (rawData.size() > INT32_MAX) {
+        return;
+    }
     this->rawData_ = rawData;
     if (std::holds_alternative<std::shared_ptr<Object>>(value_)) {
         auto object = std::get<std::shared_ptr<Object>>(value_);
+        if (object == nullptr) {
+            return;
+        }
         object->value_[ARRAY_BUFFER] = rawData_;
         object->value_[ARRAY_BUFFER_LENGTH] = static_cast<int>(rawData_.size());
     }
@@ -89,7 +108,8 @@ void ApplicationDefinedRecord::SetRawData(const std::vector<uint8_t> &rawData)
 
 void ApplicationDefinedRecord::InitObject()
 {
-    if (!std::holds_alternative<std::shared_ptr<Object>>(value_)) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    if (rawData_.size() <= INT32_MAX && !std::holds_alternative<std::shared_ptr<Object>>(value_)) {
         auto value = value_;
         value_ = std::make_shared<Object>();
         auto object = std::get<std::shared_ptr<Object>>(value_);

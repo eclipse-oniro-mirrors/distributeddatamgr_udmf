@@ -41,6 +41,24 @@ export default function StageUdmfJsTest() {
     const optionsValid = { intention: 'DataHub', };
 
     /**
+    * @tc.name UdmfNativeObjectJsonTest
+    * @tc.desc Native type checks must not expose type tags during JSON serialization.
+    * @tc.type: FUNC
+    */
+    it('UdmfNativeObjectJsonTest', 0, function () {
+      const folder = new UDC.Folder();
+      folder.folderUri = 'folderUri';
+      const data = new UDC.UnifiedData(folder);
+      const descriptor = UTD.getTypeDescriptor(UTD.UniformDataType.FOLDER);
+      expect(folder.folderUri).assertEqual('folderUri');
+      expect(data.getRecords().length).assertEqual(1);
+      expect(descriptor?.typeId).assertEqual(UTD.UniformDataType.FOLDER);
+      expect(JSON.stringify([data])).assertEqual('[{}]');
+      expect(JSON.stringify(folder)).assertEqual('{}');
+      expect(JSON.stringify(descriptor)).assertEqual('{}');
+    });
+
+    /**
     * @tc.name UdmfTextTest
     * @tc.desc Test Js Api Text testcase
     * @tc.type: FUNC

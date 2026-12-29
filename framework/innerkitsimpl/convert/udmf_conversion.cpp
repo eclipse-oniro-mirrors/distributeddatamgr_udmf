@@ -37,10 +37,12 @@ namespace OHOS::UDMF {
 
 void UdmfConversion::SetValueWhenNotUds(std::shared_ptr<UnifiedRecord> record)
 {
-    if (!std::holds_alternative<std::shared_ptr<Object>>(record->GetValue())) {
+    auto value = record->GetValue();
+    auto ptr = std::get_if<std::shared_ptr<Object>>(&value);
+    if (ptr == nullptr || *ptr == nullptr) {
         return;
     }
-    auto object = std::get<std::shared_ptr<Object>>(record->GetValue());
+    const auto &object = *ptr;
     auto it = object->value_.find(VALUE_TYPE);
     if (it == object->value_.end()) {
         return;

@@ -60,6 +60,9 @@ enum class UtdTypeCategory {
     BUTT_TYPE
 };
 
+constexpr size_t MAX_CUSTOM_UTD_COUNT = 50;
+constexpr size_t MAX_UTD_FIELD_LENGTH = 255;
+
 // UTD data category
 constexpr const char* UTD_CUSTOM_DECLARATION = "UniformDataTypeDeclarations";
 constexpr const char* UTD_CUSTOM_REFERENCE = "ReferenceUniformDataTypeDeclarations";

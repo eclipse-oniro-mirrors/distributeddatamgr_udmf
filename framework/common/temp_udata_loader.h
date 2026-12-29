@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <string>
 
 #include "unified_data.h"
 
@@ -31,7 +32,9 @@ public:
 
     static bool FileClose(std::FILE *file, bool status);
     static bool IsTempUData(const UnifiedData &data);
-    static bool Decode(const UnifiedData &packed, UnifiedData &decoded, int32_t userId = 0);
+    static constexpr const char *defaultRoot = "data/storage/el2/base/temp/udata";
+    static bool Decode(const UnifiedData &packed, UnifiedData &decoded, int32_t userId = 0,
+        const std::string &rootPath = defaultRoot);
 };
 
 } // namespace UDMF

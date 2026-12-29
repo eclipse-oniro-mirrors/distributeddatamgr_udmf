@@ -28,6 +28,7 @@ public:
     static Status API_EXPORT GetNdkUnifiedData(std::shared_ptr<UnifiedData> data, OH_UdmfData* ndkData);
     static Status API_EXPORT GetNdkSummary(const Summary &source, OH_UDMF_Summary* ndkSummary);
     static char** StrVectorToTypesArray(const std::vector<std::string>& strVector);
+    static std::shared_ptr<char *[]> CreateSharedTypesArray(const std::vector<std::string>& types);
     static void DestroyStringArray(char**& bufArray, unsigned int& count);
 };
 }

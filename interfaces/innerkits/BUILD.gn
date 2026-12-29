@@ -76,6 +76,7 @@ config("virtual_entry_provider_proxy_config") {
 
 udmf_core_sources = [
   "${udmf_framework_path}/common/endian_converter.cpp",
+  "${udmf_framework_path}/common/recursive_guard.cpp",
   "${udmf_framework_path}/common/temp_udata_loader.cpp",
   "${udmf_framework_path}/common/tlv_object.cpp",
   "${udmf_framework_path}/common/tlv_util.cpp",

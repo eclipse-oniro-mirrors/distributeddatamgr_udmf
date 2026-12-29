@@ -99,6 +99,63 @@ std::shared_ptr<IAipCoreManager> AipNapiUtils::GetManager(napi_env env, const Em
     return it == contexts.end() ? nullptr : it->second.manager;
 }
 
+namespace {
+template<typename T>
+napi_status CreateElement(napi_env env, const T &value, napi_value &out)
+{
+    return AipNapiUtils::Convert2JSValue(env, value, out);
+}
+
+// Embedding APIs return ordinary JS arrays, including the inner arrays of a batch.
+template<typename T>
+napi_status CreateElement(napi_env env, const std::vector<T> &values, napi_value &out)
+{
+    auto status = napi_create_array_with_length(env, values.size(), &out);
+    for (size_t i = 0; status == napi_ok && i < values.size(); ++i) {
+        napi_value item = nullptr;
+        status = CreateElement(env, values[i], item);
+        if (status == napi_ok) {
+            status = napi_set_element(env, out, i, item);
+        }
+    }
+    return status;
+}
+
+template<typename T>
+void SettleArray(napi_env env, napi_deferred deferred, const T &values)
+{
+    napi_value result = nullptr;
+    if (CreateElement(env, values, result) == napi_ok) {
+        if (napi_resolve_deferred(env, deferred, result) != napi_ok) {
+            AIP_HILOGE("napi_resolve_deferred failed");
+        }
+        return;
+    }
+    napi_value error = nullptr;
+    bool pending = false;
+    if (napi_is_exception_pending(env, &pending) != napi_ok || !pending ||
+        napi_get_and_clear_last_exception(env, &error) != napi_ok || error == nullptr) {
+        ThrowIntelligenceErrByPromise(env, INNER_ERROR, "Creating result array failed", error);
+    }
+    napi_reject_deferred(env, deferred, error);
+}
+} // namespace
+
+void AipNapiUtils::CompleteArray(napi_env env, napi_deferred deferred, const std::vector<float> &values)
+{
+    SettleArray(env, deferred, values);
+}
+
+void AipNapiUtils::CompleteArray(napi_env env, napi_deferred deferred, const std::vector<std::string> &values)
+{
+    SettleArray(env, deferred, values);
+}
+
+void AipNapiUtils::CompleteArray(napi_env env, napi_deferred deferred, const std::vector<std::vector<float>> &values)
+{
+    SettleArray(env, deferred, values);
+}
+
 void AipNapiUtils::CompleteGetModel(napi_env env, napi_deferred deferred, int32_t ret,
     const EmbeddingContexts &contexts)
 {
@@ -192,7 +249,7 @@ bool AipNapiUtils::LoadAlgoLibrary(const std::string &libraryName, AipCoreManage
     
     aipMgrHandler.pAipManager = aipMgrHandler.create();
     AIP_HILOGD("Exit");
-    return true;
+    return aipMgrHandler.pAipManager != nullptr;
 }
 
 bool AipNapiUtils::UnLoadAlgoLibrary(AipCoreManagerHandle &aipMgrHandler)
@@ -636,13 +693,19 @@ napi_status AipNapiUtils::Convert2JSValue(napi_env env, const uint64_t &in, napi
 
 napi_status AipNapiUtils::Convert2JSValue(napi_env env, const std::map<std::string, double> &in, napi_value &out)
 {
-    napi_create_object(env, &out);
-    for (auto const &[key, value] : in) {
+    auto status = napi_create_object(env, &out);
+    for (const auto &[key, value] : in) {
+        if (status != napi_ok) {
+            return status;
+        }
         napi_value jsValue = nullptr;
-        Convert2JSValue(env, value, jsValue);
-        napi_set_named_property(env, out, key.c_str(), jsValue);
+        status = Convert2JSValue(env, value, jsValue);
+        if (status != napi_ok) {
+            return status;
+        }
+        status = napi_set_named_property(env, out, key.c_str(), jsValue);
     }
-    return napi_ok;
+    return status;
 }
 } // namespace DataIntelligence
 } // namespace OHOS

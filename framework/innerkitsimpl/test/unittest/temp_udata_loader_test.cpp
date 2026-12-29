@@ -136,8 +136,9 @@ HWTEST_F(TempUDataLoaderTest, RoundTrip001, TestSize.Level1)
     ASSERT_TRUE(TempUDataLoader::IsTempUData(data));
 
     UnifiedData decoded;
-    ASSERT_TRUE(TempUDataLoader::Decode(data, decoded));
     UnifiedDataHelper::SetRootPath("");
+    EXPECT_FALSE(TempUDataLoader::Decode(data, decoded));
+    ASSERT_TRUE(TempUDataLoader::Decode(data, decoded, 0, "/data/udmf_test/"));
     auto records = decoded.GetRecords();
     ASSERT_EQ(records.size(), 1);
     EXPECT_EQ(records[0]->GetType(), UDType::TEXT);

@@ -26,7 +26,7 @@ PlainText::PlainText() : PlainText("", "")
 
 PlainText::PlainText(const std::string &content, const std::string &abstract)
 {
-    if (content.length() >= MAX_TEXT_LEN) {
+    if (content.length() >= MAX_TEXT_LEN || abstract.length() >= MAX_TEXT_LEN) {
         LOG_ERROR(UDMF_KITS_INNER, "content is too long, content.length:%{public}zu", content.length());
         return;
     }
@@ -52,21 +52,29 @@ PlainText::PlainText(UDType type, ValueType value) : Text(type, value)
             details_ = ObjectUtils::ConvertToUDDetails(detailObj);
         }
     }
+    if (content_.size() >= MAX_TEXT_LEN || abstract_.size() >= MAX_TEXT_LEN) {
+        content_.clear();
+        abstract_.clear();
+        value_ = std::monostate {};
+    }
 }
 
 int64_t PlainText::GetSize()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return static_cast<int64_t>(UnifiedDataUtils::GetDetailsSize(this->details_) + this->content_.size() +
         this->abstract_.size()) + GetInnerEntriesSize();
 }
 
 std::string PlainText::GetContent() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->content_;
 }
 
 void PlainText::SetContent(const std::string &text)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (text.length() >= MAX_TEXT_LEN) {
         LOG_ERROR(UDMF_KITS_INNER, "text is too long, text.length:%{public}zu", text.length());
         return;
@@ -82,11 +90,13 @@ void PlainText::SetContent(const std::string &text)
 
 std::string PlainText::GetAbstract() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->abstract_;
 }
 
 void PlainText::SetAbstract(const std::string &abstract)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (abstract.length() >= MAX_TEXT_LEN) {
         LOG_ERROR(UDMF_KITS_INNER, "abstract is too long!, abstract.length:%{public}zu", abstract.length());
         return;
@@ -102,6 +112,7 @@ void PlainText::SetAbstract(const std::string &abstract)
 
 void PlainText::InitObject()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!std::holds_alternative<std::shared_ptr<Object>>(value_)) {
         auto value = value_;
         value_ = std::make_shared<Object>();

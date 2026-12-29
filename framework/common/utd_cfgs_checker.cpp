@@ -23,14 +23,10 @@ namespace OHOS {
 namespace UDMF {
 constexpr const char *TYPE_ID_REGEX = "[a-zA-Z0-9/.-]+$";
 constexpr const char FILE_EXTENSION_PREFIX = '.';
-constexpr const int32_t MAX_UTD_SIZE = 50;
 constexpr const size_t MAX_UTD_LENGTH = 200;
 constexpr const int32_t MAX_TYPEID_SIZE = 127;
 constexpr const int32_t MAX_EXTENSION_SIZE = 127;
 constexpr const int32_t MAX_MIMETYPE_SIZE = 127;
-constexpr const int32_t MAX_DESCRIPTION_SIZE = 255;
-constexpr const int32_t MAX_REFERENCE_SIZE = 255;
-constexpr const int32_t MAX_ICON_FILE_SIZE = 255;
 
 const std::regex UtdCfgsChecker::typeIdPattern_(TYPE_ID_REGEX);
 
@@ -82,7 +78,7 @@ Status UtdCfgsChecker::CheckTypeIdsContent(CustomUtdCfgs &typeCfgs, const std::s
                 LOG_ERROR(UDMF_CLIENT, "Declaration typeId does not start with bundleName");
                 return E_CONTENT_ERROR;
             }
-            if (!std::regex_match(declarationType.typeId, std::regex(bundleName + TYPE_ID_REGEX))) {
+            if (!std::regex_match(declarationType.typeId.substr(bundleName.size()), typeIdPattern_)) {
                 LOG_ERROR(UDMF_CLIENT, "Declaration typeId check failed, bundleName: %{public}s", bundleName.c_str());
                 return E_FORMAT_ERROR;
             }
@@ -111,7 +107,7 @@ bool UtdCfgsChecker::CheckTypeCfgsFormat(const CustomUtdCfgs &typeCfgs)
 
 bool UtdCfgsChecker::CheckTypeCfgsSize(const std::vector<TypeDescriptorCfg> &typeCfgs)
 {
-    if (typeCfgs.empty() || typeCfgs.size() > MAX_UTD_SIZE) {
+    if (typeCfgs.empty() || typeCfgs.size() > MAX_CUSTOM_UTD_COUNT) {
         LOG_ERROR(UDMF_CLIENT, "typeCfgs is empty or size exceeds max size");
         return false;
     }
@@ -120,7 +116,7 @@ bool UtdCfgsChecker::CheckTypeCfgsSize(const std::vector<TypeDescriptorCfg> &typ
             LOG_ERROR(UDMF_CLIENT, "typeId format error");
             return false;
         }
-        if (typeCfg.belongingToTypes.empty() || typeCfg.belongingToTypes.size() > MAX_UTD_SIZE) {
+        if (typeCfg.belongingToTypes.empty() || typeCfg.belongingToTypes.size() > MAX_CUSTOM_UTD_COUNT) {
             LOG_ERROR(UDMF_CLIENT, "BelongingToTypes format error");
             return false;
         }
@@ -130,7 +126,8 @@ bool UtdCfgsChecker::CheckTypeCfgsSize(const std::vector<TypeDescriptorCfg> &typ
                 return false;
             }
         }
-        if (typeCfg.filenameExtensions.size() > MAX_UTD_SIZE || typeCfg.mimeTypes.size() > MAX_UTD_SIZE) {
+        if (typeCfg.filenameExtensions.size() > MAX_CUSTOM_UTD_COUNT ||
+            typeCfg.mimeTypes.size() > MAX_CUSTOM_UTD_COUNT) {
             LOG_ERROR(UDMF_CLIENT, "length format error");
             return false;
         }
@@ -147,8 +144,8 @@ bool UtdCfgsChecker::CheckTypeCfgsSize(const std::vector<TypeDescriptorCfg> &typ
                 return false;
             }
         }
-        if (typeCfg.description.size() > MAX_DESCRIPTION_SIZE || typeCfg.referenceURL.size() > MAX_REFERENCE_SIZE ||
-            typeCfg.iconFile.size() > MAX_ICON_FILE_SIZE) {
+        if (typeCfg.description.size() > MAX_UTD_FIELD_LENGTH || typeCfg.referenceURL.size() > MAX_UTD_FIELD_LENGTH ||
+            typeCfg.iconFile.size() > MAX_UTD_FIELD_LENGTH) {
             LOG_ERROR(UDMF_CLIENT, "typeCfg string length error");
             return false;
         }
@@ -172,7 +169,7 @@ bool UtdCfgsChecker::CheckDynamicTypesSize(CustomUtdCfgs &typeCfgs, const UtdUpd
 
 bool UtdCfgsChecker::CheckTypeIdsFormat(const std::vector<std::string> &typeIds)
 {
-    if (typeIds.empty() || typeIds.size() > MAX_UTD_SIZE) {
+    if (typeIds.empty() || typeIds.size() > MAX_CUSTOM_UTD_COUNT) {
         LOG_ERROR(UDMF_CLIENT, "typeIds is empty or size exceeds max size");
         return false;
     }

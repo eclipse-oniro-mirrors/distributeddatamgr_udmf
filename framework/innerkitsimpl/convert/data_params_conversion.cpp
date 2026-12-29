@@ -22,6 +22,17 @@
 namespace OHOS::UDMF {
 static constexpr size_t MAX_TYPE_COUNT = 1000;
 
+static bool CollectTypes(const OH_UdmfDataLoadInfo &info, std::set<std::string> &types)
+{
+    for (size_t i = 0; i < info.typesCount; i++) {
+        if (info.typesArray == nullptr || info.typesArray[i] == nullptr) {
+            return false;
+        }
+        types.insert(info.typesArray[i]);
+    }
+    return true;
+}
+
 Status DataParamsConversion::GetInnerDataParams(OH_UdmfGetDataParams &ndkDataParams, QueryOption &query,
     GetDataParams &dataParams)
 {
@@ -36,22 +47,23 @@ Status DataParamsConversion::GetInnerDataParams(OH_UdmfGetDataParams &ndkDataPar
     }
     dataParams.fileConflictOptions = static_cast<FileConflictOptions>(ndkDataParams.fileConflictOptions);
     dataParams.progressIndicator = static_cast<ProgressIndicator>(ndkDataParams.progressIndicator);
-    dataParams.progressListener = [ndkDataParams](ProgressInfo progressInfo, std::shared_ptr<UnifiedData> data) {
+    dataParams.progressListener = [listener = ndkDataParams.dataProgressListener](
+        ProgressInfo progressInfo, std::shared_ptr<UnifiedData> data) {
         OH_Udmf_ProgressInfo ndkProgrssInfo;
         ndkProgrssInfo.progress = progressInfo.progress;
         ndkProgrssInfo.status = progressInfo.progressStatus;
         if (data == nullptr) {
-            ndkDataParams.dataProgressListener(&ndkProgrssInfo, nullptr);
+            listener(&ndkProgrssInfo, nullptr);
             return;
         }
         OH_UdmfData *ndkData = OH_UdmfData_Create();
         NdkDataConversion::GetNdkUnifiedData(data, ndkData);
-        ndkDataParams.dataProgressListener(&ndkProgrssInfo, ndkData);
+        listener(&ndkProgrssInfo, ndkData);
         OH_UdmfData_Destroy(ndkData);
     };
     std::set<std::string> types;
-    for (size_t i = 0; i < ndkDataParams.acceptableInfo.typesCount; i++) {
-        types.insert(ndkDataParams.acceptableInfo.typesArray[i]);
+    if (!CollectTypes(ndkDataParams.acceptableInfo, types)) {
+        return Status::E_INVALID_PARAMETERS;
     }
     dataParams.acceptableInfo = {
         .types = std::move(types),
@@ -69,17 +81,18 @@ Status DataParamsConversion::GetDataLoaderParams(const OH_UdmfDataLoadParams &nd
         return Status::E_INVALID_PARAMETERS;
     }
     std::set<std::string> types;
-    for (size_t i = 0; i < ndkDataParams.dataLoadInfo.typesCount; i++) {
-        types.insert(ndkDataParams.dataLoadInfo.typesArray[i]);
+    if (!CollectTypes(ndkDataParams.dataLoadInfo, types)) {
+        return Status::E_INVALID_PARAMETERS;
     }
     dataLoadParams.dataLoadInfo = {
         .sequenceKey = UTILS::GenerateId(),
         .types = std::move(types),
         .recordCount = ndkDataParams.dataLoadInfo.recordsCount,
     };
-    dataLoadParams.loadHandler = [ndkDataParams](const std::string &udKey, const DataLoadInfo &dataLoadInfo) {
+    dataLoadParams.loadHandler = [handler = ndkDataParams.dataLoadHandler](
+        const std::string &udKey, const DataLoadInfo &dataLoadInfo) {
         std::vector<std::string> types(dataLoadInfo.types.begin(), dataLoadInfo.types.end());
-        char **typesArray = NdkDataConversion::StrVectorToTypesArray(types);
+        auto typesArray = NdkDataConversion::CreateSharedTypesArray(types);
         if (typesArray == nullptr && !types.empty()) {
             LOG_ERROR(UDMF_CAPI, "Failed to convert data load types.");
             return;
@@ -89,8 +102,7 @@ Status DataParamsConversion::GetDataLoaderParams(const OH_UdmfDataLoadParams &nd
             .typesCount = types.size(),
             .recordsCount = dataLoadInfo.recordCount,
         };
-        OH_UdmfData *data = ndkDataParams.dataLoadHandler(&ndkDataLoadInfo);
-        NdkDataConversion::DestroyStringArray(ndkDataLoadInfo.typesArray, ndkDataLoadInfo.typesCount);
+        OH_UdmfData *data = handler(&ndkDataLoadInfo);
         if (data == nullptr) {
             LOG_ERROR(UDMF_CAPI, "Data is null");
             return;

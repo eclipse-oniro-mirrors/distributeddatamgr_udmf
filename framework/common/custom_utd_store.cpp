@@ -158,20 +158,13 @@ int32_t CustomUtdStore::SaveCfgFile(const std::string &jsonData, const std::stri
         return E_FS_ERROR;
     }
     ofs << jsonData << std::endl;
-    if (!ofs.good()) {
-        LOG_ERROR(UDMF_CLIENT, "write cfg failed, errno:%{public}d", errno);
-        ofs.close();
-        if (ofs.fail()) {
-            LOG_WARN(UDMF_CLIENT, "close cfg failed, errno:%{public}d", errno);
-        }
+    ofs.close();
+    if (ofs.fail()) {
+        LOG_ERROR(UDMF_CLIENT, "write or close cfg failed, errno:%{public}d", errno);
         if (std::remove(tempFilePath.c_str()) != 0) {
             LOG_WARN(UDMF_CLIENT, "remove temp cfg failed, errno:%{public}d", errno);
         }
         return E_FS_ERROR;
-    }
-    ofs.close();
-    if (ofs.fail()) {
-        LOG_WARN(UDMF_CLIENT, "close cfg failed, errno:%{public}d", errno);
     }
 
     if (std::rename(tempFilePath.c_str(), cfgFilePath.c_str()) != 0) {

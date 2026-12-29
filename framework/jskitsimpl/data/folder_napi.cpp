@@ -53,7 +53,7 @@ napi_value FolderNapi::New(napi_env env, napi_callback_info info)
     auto *folder = new (std::nothrow) FolderNapi();
     ASSERT_ERR(ctxt->env, folder != nullptr, Status::E_ERROR, "no memory for folder!");
     folder->value_ = std::make_shared<Folder>();
-    ASSERT_CALL(env, napi_wrap(env, ctxt->self, folder, Destructor, nullptr, nullptr), folder);
+    ASSERT_CALL(env, napi_wrap_s(env, ctxt->self, folder, Destructor, nullptr, &FOLDER_TAG, nullptr), folder);
     return ctxt->self;
 }
 
@@ -62,7 +62,7 @@ void FolderNapi::NewInstance(napi_env env, std::shared_ptr<UnifiedRecord> in, na
     LOG_DEBUG(UDMF_KITS_NAPI, "FolderNapi");
     ASSERT_CALL_VOID(env, napi_new_instance(env, Constructor(env), 0, nullptr, &out));
     FolderNapi *folder = nullptr;
-    ASSERT_CALL_VOID(env, napi_unwrap(env, out, reinterpret_cast<void **>(&folder)));
+    ASSERT_CALL_VOID(env, napi_unwrap_s(env, out, &FOLDER_TAG, reinterpret_cast<void **>(&folder)));
     ASSERT_ERR_VOID(env, folder != nullptr, Status::E_ERROR, "unwrap folder failed!");
     folder->value_ = std::static_pointer_cast<Folder>(in);
 }
@@ -78,8 +78,8 @@ void FolderNapi::Destructor(napi_env env, void *data, void *hint)
 FolderNapi *FolderNapi::GetFolder(napi_env env, napi_callback_info info, std::shared_ptr<ContextBase> ctxt)
 {
     LOG_DEBUG(UDMF_KITS_NAPI, "FolderNapi");
-    ctxt->GetCbInfoSync(env, info);
-    ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
+    ctxt->GetCbInfoSync(env, info, nullptr, &FOLDER_TAG);
+    ASSERT_ERR(env, ctxt->status == napi_ok, E_INVALID_PARAMETERS, "Invalid folder");
     return static_cast<FolderNapi *>(ctxt->native);
 }
 
@@ -107,8 +107,8 @@ napi_value FolderNapi::SetFolderUri(napi_env env, napi_callback_info info)
         ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok,
             Status::E_INVALID_PARAMETERS, "Parameter error: parameter folderUri type must be string");
     };
-    ctxt->GetCbInfoSync(env, info, input);
-    ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
+    ctxt->GetCbInfoSync(env, info, input, &FOLDER_TAG);
+    ASSERT_ERR(env, ctxt->status == napi_ok, E_INVALID_PARAMETERS, "Invalid folder");
     auto folder = static_cast<FolderNapi *>(ctxt->native);
     ASSERT_ERR(
         ctxt->env, (folder != nullptr && folder->value_ != nullptr), Status::E_ERROR, "invalid object!");

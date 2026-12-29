@@ -33,13 +33,14 @@ using NapiAsyncComplete = std::function<void(napi_value &)>;
 static constexpr size_t ARGC_MAX = 6;
 struct ContextBase {
     virtual ~ContextBase();
-    void GetCbInfo(
-        napi_env env, napi_callback_info info, NapiCbInfoParser parse = NapiCbInfoParser(), bool sync = false);
+    void GetCbInfo(napi_env env, napi_callback_info info, NapiCbInfoParser parse = NapiCbInfoParser(),
+        bool sync = false, const napi_type_tag *tag = nullptr);
 
-    inline void GetCbInfoSync(napi_env env, napi_callback_info info, const NapiCbInfoParser &parse = NapiCbInfoParser())
+    inline void GetCbInfoSync(napi_env env, napi_callback_info info, const NapiCbInfoParser &parse = NapiCbInfoParser(),
+        const napi_type_tag *tag = nullptr)
     {
         /* sync = true, means no callback, not AsyncWork. */
-        GetCbInfo(env, info, parse, true);
+        GetCbInfo(env, info, parse, true, tag);
     }
 
     napi_env env = nullptr;

@@ -26,7 +26,8 @@ ContextBase::~ContextBase()
     }
 }
 
-void ContextBase::GetCbInfo(napi_env envi, napi_callback_info info, NapiCbInfoParser parse, bool sync)
+void ContextBase::GetCbInfo(napi_env envi, napi_callback_info info, NapiCbInfoParser parse, bool sync,
+    const napi_type_tag *tag)
 {
     env = envi;
     size_t argc = ARGC_MAX;
@@ -38,8 +39,9 @@ void ContextBase::GetCbInfo(napi_env envi, napi_callback_info info, NapiCbInfoPa
     if (!sync) {
         napi_create_reference(env, self, 1, &selfRef);
     }
-    status = napi_unwrap(env, self, &native);
+    status = tag == nullptr ? napi_unwrap(env, self, &native) : napi_unwrap_s(env, self, tag, &native);
     ASSERT_STATUS(this, "self unwrap failed!");
+    ASSERT_ARGS(this, tag == nullptr || native != nullptr, "invalid receiver!");
 
     if (!sync && (argc > 0)) {
         // get the last arguments :: <callback>
@@ -66,36 +68,35 @@ void ContextBase::GetCbInfo(napi_env envi, napi_callback_info info, NapiCbInfoPa
 napi_value NapiQueue::AsyncWork(napi_env env, std::shared_ptr<ContextBase> contextBase, const std::string &name,
     NapiAsyncExecute execute, NapiAsyncComplete complete)
 {
-    AsyncContext *aCtx = new (std::nothrow) AsyncContext;
+    napi_value promise = nullptr;
+    if (contextBase->callbackRef == nullptr) {
+        NAPI_CALL(env, napi_create_promise(env, &contextBase->deferred, &promise));
+    } else {
+        napi_get_undefined(env, &promise);
+    }
+    auto *aCtx = new (std::nothrow) AsyncContext;
     if (aCtx == nullptr) {
         LOG_ERROR(UDMF_KITS_NAPI, "aCtx is nullptr");
-        return nullptr;
+        contextBase->status = napi_generic_failure;
+        contextBase->error = "Failed to allocate async work";
+        GenerateOutput(contextBase.get());
+        return promise;
     }
     aCtx->ctxt = std::move(contextBase);
     aCtx->execute = std::move(execute);
     aCtx->complete = std::move(complete);
-    LOG_DEBUG(UDMF_KITS_NAPI, "NapiQueue::AsyncWork move func finish");
-    auto ctxt = aCtx->ctxt;
-    napi_value promise = nullptr;
-    if (ctxt->callbackRef == nullptr) {
-        LOG_DEBUG(UDMF_KITS_NAPI, "NapiQueue::AsyncWork has promise");
-        napi_create_promise(ctxt->env, &ctxt->deferred, &promise);
-        LOG_DEBUG(UDMF_KITS_NAPI, "create deferred promise");
-    } else {
-        LOG_DEBUG(UDMF_KITS_NAPI, "NapiQueue::AsyncWork no promise");
-        napi_get_undefined(ctxt->env, &promise);
-    }
     napi_value resource = nullptr;
-    LOG_DEBUG(UDMF_KITS_NAPI, "NapiQueue::AsyncWork create string start");
-    napi_create_string_utf8(ctxt->env, name.c_str(), NAPI_AUTO_LENGTH, &resource);
-    LOG_DEBUG(UDMF_KITS_NAPI, "NapiQueue::AsyncWork create string finish");
-    napi_create_async_work(ctxt->env, nullptr, resource, onExecute, onComplete, reinterpret_cast<void *>(aCtx),
-        &aCtx->work);
-    auto status = napi_queue_async_work(ctxt->env, aCtx->work);
+    auto status = napi_create_string_utf8(env, name.c_str(), NAPI_AUTO_LENGTH, &resource);
+    if (status == napi_ok) {
+        status = napi_create_async_work(env, nullptr, resource, onExecute, onComplete, aCtx, &aCtx->work);
+    }
+    if (status == napi_ok) {
+        status = napi_queue_async_work(env, aCtx->work);
+    }
     if (status != napi_ok) {
         LOG_ERROR(UDMF_KITS_NAPI, "async work failed: %{public}d", status);
-        napi_get_undefined(env, &promise);
-        delete aCtx;
+        aCtx->ctxt->error = "Failed to schedule async work";
+        onComplete(env, status, aCtx);
     }
     return promise;
 }
@@ -145,6 +146,8 @@ void NapiQueue::GenerateOutput(ContextBase *ctxt)
         LOG_INFO(UDMF_KITS_NAPI, "GenerateOutput call callback function");
         LOG_DEBUG(UDMF_KITS_NAPI, "call callback function");
         napi_call_function(ctxt->env, nullptr, callback, RESULT_ALL, result, &callbackResult);
+        napi_delete_reference(ctxt->env, ctxt->callbackRef);
+        ctxt->callbackRef = nullptr;
     }
     LOG_DEBUG(UDMF_KITS_NAPI, "GenerateOutput stop");
 }
@@ -179,10 +182,9 @@ void NapiQueue::onComplete(napi_env env, napi_status status, void *data)
     }
     GenerateOutput(actxt->ctxt.get());
     LOG_DEBUG(UDMF_KITS_NAPI, "NapiQueue::AsyncWork finish output");
-    if (actxt->ctxt->callbackRef != nullptr) {
-        napi_delete_reference(env, actxt->ctxt->callbackRef);
+    if (actxt->work != nullptr) {
+        napi_delete_async_work(env, actxt->work);
     }
-    napi_delete_async_work(env, actxt->work);
     delete actxt;
 }
 } // namespace UDMF
