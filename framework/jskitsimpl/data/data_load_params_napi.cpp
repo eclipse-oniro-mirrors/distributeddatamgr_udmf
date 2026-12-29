@@ -198,20 +198,11 @@ void DataLoadParamsNapi::DataLoadArgsFinalizer(napi_env env, void *data, void *h
 
 int32_t DataLoadParamsNapi::HandleUnifiedData(napi_env env, std::string udKey, napi_value data)
 {
-    napi_valuetype type = napi_undefined;
-    napi_typeof(env, data, &type);
-    if (type == napi_null) {
-        LOG_ERROR(UDMF_KITS_NAPI, "DataLoad has no data");
-        return E_INVALID_PARAMETERS;
-    }
     UnifiedDataNapi *unifiedDataNapi = nullptr;
-    if (!HasNapiType(env, data, UNIFIED_DATA_TAG)) {
-        return E_INVALID_PARAMETERS;
-    }
-    auto status = napi_unwrap(env, data, reinterpret_cast<void **>(&unifiedDataNapi));
+    auto status = napi_unwrap_s(env, data, &UNIFIED_DATA_TAG, reinterpret_cast<void **>(&unifiedDataNapi));
     if (status != napi_ok || unifiedDataNapi == nullptr) {
-        LOG_ERROR(UDMF_KITS_NAPI, "napi_unwrap data failed, status=%{public}d", status);
-        return E_ERROR;
+        LOG_ERROR(UDMF_KITS_NAPI, "Invalid UnifiedData, status=%{public}d", status);
+        return E_INVALID_PARAMETERS;
     }
     auto ret = UdmfClient::GetInstance().PushDelayData(udKey, *unifiedDataNapi->value_);
     if (ret != E_OK) {

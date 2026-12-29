@@ -67,7 +67,6 @@ napi_value UnifiedDataNapi::New(napi_env env, napi_callback_info info)
     // Parsing input parameters
     ctxt->GetCbInfoSync(env, info, input);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
-    NAPI_CALL(env, napi_type_tag_object(env, ctxt->self, &UNIFIED_DATA_TAG));
     auto *uData = new (std::nothrow) UnifiedDataNapi();
     ASSERT_ERR(ctxt->env, uData != nullptr, Status::E_ERROR, "no memory for unified data!");
 
@@ -89,7 +88,7 @@ napi_value UnifiedDataNapi::New(napi_env env, napi_callback_info info)
     if (uRecord) {
         uData->value_->AddRecord(uRecord->value_);
     }
-    if (napi_wrap(env, ctxt->self, uData, Destructor, nullptr, nullptr) != napi_ok) {
+    if (napi_wrap_s(env, ctxt->self, uData, Destructor, nullptr, &UNIFIED_DATA_TAG, nullptr) != napi_ok) {
         Destructor(env, uData, nullptr);
         return nullptr;
     }
@@ -151,7 +150,7 @@ napi_status UnifiedDataNapi::NewInstance(napi_env env, std::shared_ptr<UnifiedDa
     ASSERT_CALL_STATUS(env, napi_new_instance(env, Constructor(env), 0, nullptr, &out));
 
     UnifiedDataNapi* unifiedData = nullptr;
-    napi_status status = napi_unwrap(env, out, reinterpret_cast<void **>(&unifiedData));
+    napi_status status = napi_unwrap_s(env, out, &UNIFIED_DATA_TAG, reinterpret_cast<void **>(&unifiedData));
     if (status != napi_ok || unifiedData == nullptr) {
         LOG_ERROR(UDMF_KITS_NAPI, "napi_unwrap unifiedData failed, status=%{public}d", status);
         return napi_generic_failure;
@@ -178,7 +177,7 @@ UnifiedDataNapi *UnifiedDataNapi::GetUnifiedData(napi_env env, napi_callback_inf
 {
     LOG_DEBUG(UDMF_KITS_NAPI, "UnifiedDataNapi");
     auto ctxt = std::make_shared<ContextBase>();
-    ctxt->GetCbInfoSync(env, info);
+    ctxt->GetCbInfoSync(env, info, nullptr, &UNIFIED_DATA_TAG);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
     return static_cast<UnifiedDataNapi *>(ctxt->native);
 }
@@ -197,7 +196,7 @@ napi_value UnifiedDataNapi::AddRecord(napi_env env, napi_callback_info info)
         ctxt->status = UnifiedDataUtils::IsValidType(uRecord->value_->GetType()) ? napi_ok : napi_invalid_arg;
         ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok, Status::E_ERROR, "invalid type!");
     };
-    ctxt->GetCbInfoSync(env, info, input);
+    ctxt->GetCbInfoSync(env, info, input, &UNIFIED_DATA_TAG);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
     auto *uData = static_cast<UnifiedDataNapi *>(ctxt->native);
     ASSERT_ERR(
@@ -309,7 +308,7 @@ napi_value UnifiedDataNapi::HasType(napi_env env, napi_callback_info info)
         ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok,
             Status::E_INVALID_PARAMETERS, "Parameter error: parameter type type must be string");
     };
-    ctxt->GetCbInfoSync(env, info, input);
+    ctxt->GetCbInfoSync(env, info, input, &UNIFIED_DATA_TAG);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
     auto *uData = static_cast<UnifiedDataNapi *>(ctxt->native);
     ASSERT_ERR(
@@ -386,7 +385,7 @@ napi_value UnifiedDataNapi::SetProperties(napi_env env, napi_callback_info info)
         uData->propertyRef_ = newRef;
         uData->value_->SetProperties(propertiesNapi->value_);
     };
-    ctxt->GetCbInfoSync(env, info, input);
+    ctxt->GetCbInfoSync(env, info, input, &UNIFIED_DATA_TAG);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
     return ctxt->self;
 }

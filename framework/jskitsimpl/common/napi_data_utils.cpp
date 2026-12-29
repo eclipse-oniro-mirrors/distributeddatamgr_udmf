@@ -502,11 +502,8 @@ napi_status NapiDataUtils::GetValue(napi_env env, napi_value in, std::shared_ptr
     napi_valuetype type = napi_undefined;
     napi_status status = napi_typeof(env, in, &type);
     LOG_ERROR_RETURN((status == napi_ok) && (type == napi_object), "invalid type", napi_invalid_arg);
-    if (!HasNapiType(env, in, TYPE_DESCRIPTOR_TAG)) {
-        return napi_invalid_arg;
-    }
     TypeDescriptorNapi *descriptorNapi = nullptr;
-    auto unwrap = napi_unwrap(env, in, reinterpret_cast<void **>(&descriptorNapi));
+    auto unwrap = napi_unwrap_s(env, in, &TYPE_DESCRIPTOR_TAG, reinterpret_cast<void **>(&descriptorNapi));
     LOG_ERROR_RETURN((descriptorNapi != nullptr && unwrap == napi_ok), "invalid type", napi_invalid_arg);
     descriptor = descriptorNapi->value_;
     LOG_ERROR_RETURN(descriptor != nullptr, "invalid type descriptor", napi_invalid_arg);

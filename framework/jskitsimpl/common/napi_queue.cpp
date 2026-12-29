@@ -26,7 +26,8 @@ ContextBase::~ContextBase()
     }
 }
 
-void ContextBase::GetCbInfo(napi_env envi, napi_callback_info info, NapiCbInfoParser parse, bool sync)
+void ContextBase::GetCbInfo(napi_env envi, napi_callback_info info, NapiCbInfoParser parse, bool sync,
+    const napi_type_tag *tag)
 {
     env = envi;
     size_t argc = ARGC_MAX;
@@ -38,8 +39,9 @@ void ContextBase::GetCbInfo(napi_env envi, napi_callback_info info, NapiCbInfoPa
     if (!sync) {
         napi_create_reference(env, self, 1, &selfRef);
     }
-    status = napi_unwrap(env, self, &native);
+    status = tag == nullptr ? napi_unwrap(env, self, &native) : napi_unwrap_s(env, self, tag, &native);
     ASSERT_STATUS(this, "self unwrap failed!");
+    ASSERT_ARGS(this, tag == nullptr || native != nullptr, "invalid receiver!");
 
     if (!sync && (argc > 0)) {
         // get the last arguments :: <callback>

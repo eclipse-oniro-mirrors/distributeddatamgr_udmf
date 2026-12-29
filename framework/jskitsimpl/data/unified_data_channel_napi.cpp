@@ -120,10 +120,8 @@ napi_value UnifiedDataChannelNapi::InsertData(napi_env env, napi_callback_info i
         ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok &&
             (UnifiedDataUtils::IsPersist(intention)),
             E_INVALID_PARAMETERS, "Parameter error: parameter options intention type must correspond to Intention");
-        ASSERT_BUSINESS_ERR(ctxt, HasNapiType(env, argv[1], UNIFIED_DATA_TAG), E_INVALID_PARAMETERS,
-            "Parameter error: parameter data type must be UnifiedData");
-        ctxt->status = napi_unwrap(env, argv[1], reinterpret_cast<void **>(&unifiedDataNapi));
-        ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok, E_INVALID_PARAMETERS,
+        ctxt->status = napi_unwrap_s(env, argv[1], &UNIFIED_DATA_TAG, reinterpret_cast<void **>(&unifiedDataNapi));
+        ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok && unifiedDataNapi != nullptr, E_INVALID_PARAMETERS,
             "Parameter error: parameter data type must be UnifiedData");
         ctxt->status = GetOptionalProperty(env, argv[0], "visibility", visibility);
         ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok &&
@@ -171,10 +169,8 @@ napi_value UnifiedDataChannelNapi::UpdateData(napi_env env, napi_callback_info i
             ctxt->status == napi_ok && key.IsValid() &&
             (key.intention == UD_INTENTION_MAP.at(Intention::UD_INTENTION_DATA_HUB)),
             E_INVALID_PARAMETERS, "Parameter error: parameter options intention type must correspond to Intention");
-        ASSERT_BUSINESS_ERR(ctxt, HasNapiType(env, argv[1], UNIFIED_DATA_TAG), E_INVALID_PARAMETERS,
-            "Parameter error: parameter data type must be UnifiedData");
-        ctxt->status = napi_unwrap(env, argv[1], reinterpret_cast<void **>(&unifiedDataNapi));
-        ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok, E_INVALID_PARAMETERS,
+        ctxt->status = napi_unwrap_s(env, argv[1], &UNIFIED_DATA_TAG, reinterpret_cast<void **>(&unifiedDataNapi));
+        ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok && unifiedDataNapi != nullptr, E_INVALID_PARAMETERS,
             "Parameter error: parameter data type must be UnifiedData");
     };
     ctxt->GetCbInfo(env, info, input);
@@ -295,10 +291,8 @@ napi_value UnifiedDataChannelNapi::ConvertRecordsToEntries(napi_env env, napi_ca
     auto input = [env, ctxt, &unifiedDataNapi](size_t argc, napi_value *argv) {
         ASSERT_BUSINESS_ERR(ctxt, argc == 1,
             E_INVALID_PARAMETERS, "Parameter error: Mandatory parameters are left unspecified");
-        ASSERT_BUSINESS_ERR(ctxt, HasNapiType(env, argv[0], UNIFIED_DATA_TAG), E_INVALID_PARAMETERS,
-            "Parameter error: parameter data type must be UnifiedData");
-        ctxt->status = napi_unwrap(env, argv[0], reinterpret_cast<void **>(&unifiedDataNapi));
-        ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok, E_INVALID_PARAMETERS,
+        ctxt->status = napi_unwrap_s(env, argv[0], &UNIFIED_DATA_TAG, reinterpret_cast<void **>(&unifiedDataNapi));
+        ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok && unifiedDataNapi != nullptr, E_INVALID_PARAMETERS,
             "Parameter error: parameter data type must be UnifiedData");
     };
     ctxt->GetCbInfo(env, info, input);
