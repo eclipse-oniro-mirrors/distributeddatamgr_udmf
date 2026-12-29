@@ -15,11 +15,10 @@
 #define LOG_TAG "ProcessCallback"
 #include "progress_callback.h"
 
+#include "async_task_params.h"
 #include "error_code.h"
 #include "ipc_skeleton.h"
 #include "logger.h"
-#include "udmf_async_client.h"
-
 
 namespace OHOS {
 namespace UDMF {
@@ -63,7 +62,7 @@ void ProgressSignalCallback::HandleProgressSignalValue(MessageParcel &data)
         case NORMAL_PASTE:
             break;
         case CANCEL_PASTE:
-            UdmfAsyncClient::GetInstance().CancelOnSingleTask();
+            cancel_();
             break;
         case PASTE_TIME_OUT:
             LOG_ERROR(UDMF_CLIENT, "Progress timed out");

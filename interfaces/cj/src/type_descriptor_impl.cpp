@@ -45,7 +45,7 @@ namespace UDMF {
     CArrString CTypeDescriptor::GetBelongingToTypes()
     {
         std::vector<std::string> types = typeDescriptor_->GetBelongingToTypes();
-        return Utils::StringVectorToArray(types);
+        return Utils::ToCallerOwnedStringArray(types);
     }
 
     char *CTypeDescriptor::GetDescription()
@@ -69,13 +69,13 @@ namespace UDMF {
     CArrString CTypeDescriptor::GetFilenameExtensions()
     {
         std::vector<std::string> types = typeDescriptor_->GetFilenameExtensions();
-        return Utils::StringVectorToArray(types);
+        return Utils::ToCallerOwnedStringArray(types);
     }
 
     CArrString CTypeDescriptor::GetMimeTypes()
     {
         std::vector<std::string> types = typeDescriptor_->GetMimeTypes();
-        return Utils::StringVectorToArray(types);
+        return Utils::ToCallerOwnedStringArray(types);
     }
 
 

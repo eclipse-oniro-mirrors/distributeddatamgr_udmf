@@ -811,99 +811,66 @@ HWTEST_F(UdmfAsyncClientTest, CancelOnSingleTask003, TestSize.Level1)
 
 /* *
  * @tc.name: UpdateOnSameProgressAfterInterval001
- * @tc.desc: Test ProgressTask
+ * @tc.desc: Refresh the timestamp when the same progress is reported after the interval.
  * @tc.type: FUNC
  */
 HWTEST_F(UdmfAsyncClientTest, UpdateOnSameProgressAfterInterval001, TestSize.Level1)
 {
-    LOG_INFO(UDMF_TEST, "UpdateOnSameProgressAfterInterval001 begin.");
-    std::string businessUdKey = "udmf://a/b/c";
-    GetDataParams params;
+    auto &client = UdmfAsyncClient::GetInstance();
+    GetDataParams params {};
     params.progressIndicator = ProgressIndicator::DEFAULT;
-    params.query.key = businessUdKey;
-    UdmfAsyncClient::GetInstance().RegisterAsyncHelper(params);
-    std::thread pushThread([&]() {
-        auto &asyncHelper = UdmfAsyncClient::GetInstance().asyncHelperMap_.at(businessUdKey);
-        for (uint32_t i = 0; i < 10; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            ProgressInfo sameProgress;
-            sameProgress.progress = 20;
-            asyncHelper->progressQueue.PushBack(sameProgress);
-        }
-        auto processKey = asyncHelper->processKey;
-        std::vector<UnifiedData> unifiedDataSet;
+    params.query.key = "udmf://a/b/c";
+    params.progressListener = [](auto, auto) {};
+    auto request = std::make_shared<UdmfAsyncClient::Request>(params);
+    ASSERT_EQ(client.WriteProgress(request->processKey, 0), E_OK);
+    {
+        std::lock_guard<std::mutex> lock(client.mutex_);
+        request->state = UdmfAsyncClient::State::RUNNING;
+        ASSERT_TRUE(client.requests_.emplace(params.query.key, request).second);
+    }
+    auto readTimestamp = [&]() -> std::string {
+        std::vector<UnifiedData> data;
         QueryOption query;
-        query.key = processKey;
-        auto ret = UdmfClient::GetInstance().GetBatchData(query, unifiedDataSet);
-        EXPECT_EQ(ret, E_OK);
-        ASSERT_EQ(unifiedDataSet.size(), 1);
-        auto record = unifiedDataSet[0].GetRecordAt(0);
-        EXPECT_EQ(record->GetType(), UDType::PLAIN_TEXT);
-        auto plainText = std::static_pointer_cast<PlainText>(record);
-        auto ts1 = plainText->GetAbstract();
-        for (uint32_t i = 0; i < 30; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            ProgressInfo sameProgress;
-            sameProgress.progress = 20;
-            asyncHelper->progressQueue.PushBack(sameProgress);
+        query.key = request->processKey;
+        if (UdmfClient::GetInstance().GetBatchData(query, data) != E_OK || data.size() != 1) {
+            return {};
         }
-        unifiedDataSet.clear();
-        ret = UdmfClient::GetInstance().GetBatchData(query, unifiedDataSet);
-        EXPECT_EQ(ret, E_OK);
-        ASSERT_EQ(unifiedDataSet.size(), 1);
-        record = unifiedDataSet[0].GetRecordAt(0);
-        EXPECT_EQ(record->GetType(), UDType::PLAIN_TEXT);
-        plainText = std::static_pointer_cast<PlainText>(record);
-        auto ts2 = plainText->GetAbstract();
-        EXPECT_TRUE(ts2 > ts1);
-        ProgressInfo sameProgress;
-        sameProgress.progress = 100;
-        asyncHelper->progressQueue.PushBack(sameProgress);
-    });
-    auto ret = UdmfAsyncClient::GetInstance().ProgressTask(businessUdKey);
-    EXPECT_EQ(ret, E_OK);
-    pushThread.join();
-    LOG_INFO(UDMF_TEST, "UpdateOnSameProgressAfterInterval001 end.");
+        auto record = data[0].GetRecordAt(0);
+        if (record == nullptr || record->GetType() != UDType::PLAIN_TEXT) {
+            return {};
+        }
+        return std::static_pointer_cast<PlainText>(record)->GetAbstract();
+    };
+    client.ReportProgress(request, 20);
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    auto first = readTimestamp();
+    EXPECT_FALSE(first.empty());
+    for (int i = 0; i < 30; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        client.ReportProgress(request, 20);
+    }
+    EXPECT_GT(readTimestamp(), first);
+    EXPECT_EQ(client.Cancel(params.query.key), E_OK);
 }
 
 /* *
  * @tc.name: Clear001
- * @tc.desc: Test Cancel、ProgressTask、InvokeHapTask、Clear、SetProgressData、GetDataTask
+ * @tc.desc: Ignore work after a request leaves the registry.
  * @tc.type: FUNC
  */
 HWTEST_F(UdmfAsyncClientTest, Clear001, TestSize.Level1)
 {
-    LOG_INFO(UDMF_TEST, "Clear001 begin.");
-    std::string key = "businessUdKey";
-    UdmfAsyncClient::GetInstance().asyncHelperMap_.insert_or_assign(key, nullptr);
-    auto status = UdmfAsyncClient::GetInstance().Cancel("unKnow");
-    EXPECT_EQ(status, E_ERROR);
-    status = UdmfAsyncClient::GetInstance().Cancel(key);
-    EXPECT_EQ(status, E_ERROR);
-    status = UdmfAsyncClient::GetInstance().ProgressTask("unKnow");
-    EXPECT_EQ(status, E_ERROR);
-    status = UdmfAsyncClient::GetInstance().ProgressTask(key);
-    EXPECT_EQ(status, E_ERROR);
-    status = UdmfAsyncClient::GetInstance().InvokeHapTask("unKnow");
-    EXPECT_EQ(status, E_ERROR);
-    status = UdmfAsyncClient::GetInstance().InvokeHapTask(key);
-    EXPECT_EQ(status, E_ERROR);
-    status = UdmfAsyncClient::GetInstance().Clear("unKnow");
-    EXPECT_EQ(status, E_ERROR);
-    status = UdmfAsyncClient::GetInstance().Clear(key);
-    EXPECT_EQ(status, E_ERROR);
-    status = UdmfAsyncClient::GetInstance().SetProgressData("unKnow");
-    EXPECT_EQ(status, E_ERROR);
-    status = UdmfAsyncClient::GetInstance().SetProgressData(key);
-    EXPECT_EQ(status, E_ERROR);
-    QueryOption query;
-    query.key = "unKnow";
-    status = UdmfAsyncClient::GetInstance().GetDataTask(query);
-    EXPECT_EQ(status, E_ERROR);
-    query.key = key;
-    status = UdmfAsyncClient::GetInstance().GetDataTask(query);
-    EXPECT_EQ(status, E_ERROR);
-    LOG_INFO(UDMF_TEST, "Clear001 end.");
+    auto &client = UdmfAsyncClient::GetInstance();
+    GetDataParams params {};
+    params.query.key = "businessUdKey";
+    auto stale = std::make_shared<UdmfAsyncClient::Request>(params);
+    EXPECT_EQ(client.Cancel(params.query.key), E_ERROR);
+    EXPECT_EQ(client.ClaimResult(params.query.key, stale), nullptr);
+    client.ProgressTask(stale, false);
+    client.InvokeHapTask(stale);
+    client.FinishTask(stale);
+    client.GetDataTask(stale);
+    EXPECT_EQ(client.Cancel(params.query.key), E_ERROR);
 }
 
 /* *
@@ -1013,7 +980,6 @@ HWTEST_F(UdmfAsyncClientTest, GetInnerDataParams003, TestSize.Level1)
 #else
 
 #include <atomic>
-#include <condition_variable>
 #include <future>
 #include <mutex>
 
@@ -1044,6 +1010,395 @@ public:
     std::shared_ptr<testing::NiceMock<UdmfServiceClientMock>> service_;
     std::shared_ptr<UdmfServiceClient> client_;
 };
+
+HWTEST_F(UdmfAsyncAuthBoundaryTest, CancelWhileReading_ReservesKeyUntilReadOrListenerReturns, TestSize.Level1)
+{
+    auto &client = UdmfAsyncClient::GetInstance();
+    for (bool blockListener : { true, false }) {
+        GetDataParams params {};
+        params.query = { .key = "udmf://drag/com.test.auth/in-flight", .intention = UD_INTENTION_DRAG };
+        std::promise<void> entered;
+        auto blocked = entered.get_future();
+        std::promise<void> resume;
+        auto pause = [&entered, release = resume.get_future().share()] {
+            entered.set_value();
+            release.wait();
+        };
+        params.progressListener = [blockListener, pause](ProgressInfo info, auto) {
+            EXPECT_EQ(info.progress, 10);
+            if (blockListener) {
+                pause();
+            }
+        };
+        if (blockListener) {
+            EXPECT_CALL(*service_, GetDataIfAvailable(testing::_, testing::_, testing::_, testing::_)).Times(0);
+        } else {
+            EXPECT_CALL(*service_, GetDataIfAvailable(params.query.key, testing::_, testing::_, testing::_))
+                .WillOnce(testing::DoAll(testing::InvokeWithoutArgs(pause), testing::Return(E_OK)));
+        }
+        int clears = 0;
+        EXPECT_CALL(*service_, ClearAsynProcessByKey(params.query.key)).WillOnce([&clears](const auto &) {
+            ++clears;
+            return E_OK;
+        });
+        ASSERT_EQ(client.StartAsyncDataRetrieval(params), E_OK);
+        auto read = std::async(std::launch::async, [] { return AuthTaskScheduler::RunNext(); });
+        if (blocked.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+            resume.set_value();
+            FAIL() << "Read did not reach the expected callback";
+        }
+        EXPECT_EQ(client.Cancel(params.query.key), E_OK);
+        AuthTaskScheduler::RunNext();
+        EXPECT_EQ(clears, 0);
+        auto duplicate = client.StartAsyncDataRetrieval(params);
+        resume.set_value();
+        EXPECT_TRUE(read.get());
+        ASSERT_EQ(duplicate, E_IDEMPOTENT_ERROR);
+        EXPECT_EQ(clears, 1);
+        EXPECT_FALSE(AuthTaskScheduler::RunNext());
+        EXPECT_TRUE(testing::Mock::VerifyAndClearExpectations(service_.get()));
+    }
+}
+
+HWTEST_F(UdmfAsyncAuthBoundaryTest, FastDefaultRead_ReservesKeyUntilDialogTimer, TestSize.Level1)
+{
+    auto &client = UdmfAsyncClient::GetInstance();
+    GetDataParams params {};
+    params.query = { .key = "udmf://drag/com.test.auth/fast", .intention = UD_INTENTION_DRAG };
+    params.progressIndicator = ProgressIndicator::DEFAULT;
+    std::vector<int32_t> progress;
+    params.progressListener = [&](ProgressInfo info, auto) { progress.push_back(info.progress); };
+    std::vector<std::string> updates;
+    EXPECT_CALL(*service_, SetData(testing::_, testing::_, testing::_, testing::_))
+        .WillOnce([](auto &, auto &, auto &, auto &key) {
+            EXPECT_TRUE(AuthTaskScheduler::RunLast()); // Data arrives before dialog setup returns.
+            key = "progress";
+            return E_OK;
+        });
+    EXPECT_CALL(*service_, UpdateData(testing::_, testing::_)).Times(2).WillRepeatedly([&](const auto &, auto &data) {
+        auto records = data.GetRecords();
+        if (!records.empty()) {
+            updates.push_back(std::static_pointer_cast<PlainText>(records.front())->GetContent());
+        }
+        return E_OK;
+    });
+    EXPECT_CALL(*service_, GetDataIfAvailable(params.query.key, testing::_, testing::_, testing::_))
+        .WillOnce([](const auto &, const auto &, auto, auto output) {
+            output->AddRecord(std::make_shared<PlainText>("fast", ""));
+            return E_OK;
+        });
+    EXPECT_CALL(*service_, ClearAsynProcessByKey(params.query.key)).WillOnce(testing::Return(E_OK));
+    ASSERT_EQ(client.StartAsyncDataRetrieval(params), E_OK);
+    ASSERT_TRUE(AuthTaskScheduler::RunLast()); // Setup drains both updates.
+    EXPECT_EQ(updates, (std::vector<std::string> { "10", "100" }));
+    EXPECT_EQ(progress, (std::vector<int32_t> { 10, 100 }));
+    ASSERT_EQ(client.StartAsyncDataRetrieval(params), E_IDEMPOTENT_ERROR);
+    EXPECT_EQ(client.Cancel(params.query.key), E_OK);
+    ASSERT_TRUE(AuthTaskScheduler::RunNext()); // Dialog timer.
+    EXPECT_EQ(client.Cancel(params.query.key), E_ERROR);
+    EXPECT_FALSE(AuthTaskScheduler::RunNext());
+}
+
+HWTEST_F(UdmfAsyncAuthBoundaryTest, CancelQueuedReplacement_DoesNotStartAnotherRead, TestSize.Level1)
+{
+    auto &client = UdmfAsyncClient::GetInstance();
+    GetDataParams params {};
+    params.query = { .key = "udmf://drag/com.test.auth/queued", .intention = UD_INTENTION_DRAG };
+    params.progressListener = [](auto, auto) {};
+    EXPECT_CALL(*service_, GetDataIfAvailable(params.query.key, testing::_, testing::_, testing::_))
+        .WillOnce(testing::Return(E_NOT_FOUND));
+    EXPECT_CALL(*service_, ClearAsynProcessByKey(params.query.key))
+        .WillOnce([&](const auto &) {
+            EXPECT_EQ(client.StartAsyncDataRetrieval(params), E_OK);
+            EXPECT_EQ(client.Cancel(params.query.key), E_OK);
+            EXPECT_FALSE(AuthTaskScheduler::RunNext());
+            return E_OK;
+        })
+        .WillOnce(testing::Return(E_OK));
+    ASSERT_EQ(client.StartAsyncDataRetrieval(params), E_OK);
+    ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    EXPECT_EQ(client.Cancel(params.query.key), E_ERROR);
+    EXPECT_FALSE(AuthTaskScheduler::RunNext());
+}
+
+HWTEST_F(UdmfAsyncAuthBoundaryTest, ConcurrentStart_OnlyOneRequestCanOwnTheKey, TestSize.Level1)
+{
+    auto &client = UdmfAsyncClient::GetInstance();
+    GetDataParams params {};
+    params.query = { .key = "udmf://drag/com.test.auth/duplicate", .intention = UD_INTENTION_DRAG };
+    params.progressIndicator = ProgressIndicator::NONE;
+    params.progressListener = [](auto, auto) { ADD_FAILURE() << "Canceled before data retrieval"; };
+    std::promise<void> start;
+    auto gate = start.get_future().share();
+    std::vector<std::future<Status>> results;
+    for (int i = 0; i < 8; ++i) {
+        results.push_back(std::async(std::launch::async, [&client, &params, gate] {
+            gate.wait();
+            return client.StartAsyncDataRetrieval(params);
+        }));
+    }
+    start.set_value();
+    int started = 0;
+    for (auto &result : results) {
+        auto status = result.get();
+        EXPECT_TRUE(status == E_OK || status == E_IDEMPOTENT_ERROR);
+        if (status == E_OK) {
+            ++started;
+        }
+    }
+    ASSERT_EQ(started, 1);
+    EXPECT_CALL(*service_, ClearAsynProcessByKey(params.query.key)).WillOnce(testing::Return(E_OK));
+    EXPECT_EQ(client.Cancel(params.query.key), E_OK);
+    ASSERT_TRUE(AuthTaskScheduler::RunLast());
+    EXPECT_FALSE(AuthTaskScheduler::RunNext());
+}
+
+HWTEST_F(UdmfAsyncAuthBoundaryTest, ListenerCancel_SkipsDatabaseReadAndIgnoresStaleDialog, TestSize.Level1)
+{
+    auto &client = UdmfAsyncClient::GetInstance();
+    GetDataParams params {};
+    params.query = { .key = "udmf://drag/com.test.auth/reentrant", .intention = UD_INTENTION_DRAG };
+    params.progressIndicator = ProgressIndicator::NONE;
+    int notifications = 0;
+    params.progressListener = [&](ProgressInfo info, auto) {
+        ++notifications;
+        EXPECT_EQ(info.progress, 10);
+        EXPECT_EQ(client.Cancel(params.query.key), E_OK);
+    };
+    EXPECT_CALL(*service_, GetDataIfAvailable(testing::_, testing::_, testing::_, testing::_)).Times(0);
+    EXPECT_CALL(*service_, ClearAsynProcessByKey(params.query.key)).Times(2).WillRepeatedly(testing::Return(E_OK));
+    ASSERT_EQ(client.StartAsyncDataRetrieval(params), E_OK);
+    auto first = client.requests_.at(params.query.key);
+    ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    ASSERT_EQ(client.StartAsyncDataRetrieval(params), E_OK);
+    EXPECT_EQ(client.CancelSingle(first), E_ERROR);
+    ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    EXPECT_EQ(notifications, 2);
+    EXPECT_FALSE(AuthTaskScheduler::RunNext());
+}
+
+HWTEST_F(UdmfAsyncAuthBoundaryTest, CancelDuringSync_RemovesScheduledRetry, TestSize.Level1)
+{
+    auto &client = UdmfAsyncClient::GetInstance();
+    GetDataParams params {};
+    params.query = { .key = "udmf://drag/com.test.auth/pending-retry", .intention = UD_INTENTION_DRAG };
+    params.progressIndicator = ProgressIndicator::NONE;
+    params.progressListener = [](auto, auto) { ADD_FAILURE() << "Unexpected listener invocation"; };
+    EXPECT_CALL(*service_, ObtainAsynProcess(testing::_)).WillOnce([](AsyncProcessInfo &info) {
+        info.syncStatus = AsyncTaskStatus::ASYNC_RUNNING;
+        return E_OK;
+    });
+    EXPECT_CALL(*service_, ClearAsynProcessByKey(params.query.key)).WillOnce(testing::Return(E_OK));
+    ASSERT_EQ(client.StartAsyncDataRetrieval(params), E_OK);
+    ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    EXPECT_EQ(client.CancelOnSingleTask(), E_OK);
+    ASSERT_TRUE(AuthTaskScheduler::RunLast());
+    EXPECT_FALSE(AuthTaskScheduler::RunNext());
+}
+
+HWTEST_F(UdmfAsyncAuthBoundaryTest, DialogUpdate_FinalProgressArrivesDuringIpc, TestSize.Level1)
+{
+    auto &client = UdmfAsyncClient::GetInstance();
+    GetDataParams params {};
+    params.query = { .key = "udmf://drag/com.test.auth/dialog", .intention = UD_INTENTION_DRAG };
+    params.progressIndicator = ProgressIndicator::DEFAULT;
+    std::vector<int32_t> progress;
+    params.progressListener = [&](ProgressInfo info, auto) { progress.push_back(info.progress); };
+    sptr<IDelayDataCallback> delayed;
+    EXPECT_CALL(*service_, GetDataIfAvailable(params.query.key, testing::_, testing::_, testing::_))
+        .WillOnce([&](const auto &, const auto &, auto remote, auto) {
+            delayed = iface_cast<IDelayDataCallback>(remote);
+            return E_OK;
+        });
+    EXPECT_CALL(*service_, SetData(testing::_, testing::_, testing::_, testing::_))
+        .WillOnce([](auto &, auto &, auto &, auto &key) {
+            key = "progress";
+            return E_OK;
+        });
+    EXPECT_CALL(*service_, UpdateData(testing::_, testing::_))
+        .WillOnce([&](const auto &, auto &) {
+            UnifiedData data;
+            data.AddRecord(std::make_shared<PlainText>("done", ""));
+            delayed->DelayDataCallback(params.query.key, data);
+            EXPECT_TRUE(AuthTaskScheduler::RunLast());
+            return E_OK;
+        })
+        .WillOnce(testing::Return(E_OK));
+    EXPECT_CALL(*service_, ClearAsynProcessByKey(params.query.key)).WillOnce(testing::Return(E_OK));
+    ASSERT_EQ(client.StartAsyncDataRetrieval(params), E_OK);
+    ASSERT_TRUE(AuthTaskScheduler::RunLast()); // Set up progress before the read.
+    ASSERT_TRUE(AuthTaskScheduler::RunLast());
+    ASSERT_NE(delayed, nullptr);
+    ASSERT_TRUE(AuthTaskScheduler::RunLast()); // First update gets a result while the IPC is in flight.
+    ASSERT_TRUE(AuthTaskScheduler::RunNext()); // Dialog timer releases the key after the final update.
+    EXPECT_EQ(progress, (std::vector<int32_t> { 10, 100 }));
+    EXPECT_FALSE(AuthTaskScheduler::RunNext());
+}
+
+HWTEST_F(UdmfAsyncAuthBoundaryTest, DelayedReads_DoNotOccupyWorkers, TestSize.Level1)
+{
+    auto &client = UdmfAsyncClient::GetInstance();
+    GetDataParams params {};
+    params.query.intention = UD_INTENTION_DRAG;
+    params.progressIndicator = ProgressIndicator::NONE;
+    constexpr int requests = 24;
+    std::vector<std::pair<std::string, sptr<IDelayDataCallback>>> delayed;
+    int finished = 0;
+    params.progressListener = [&](ProgressInfo info, auto) {
+        if (info.progress == 100) {
+            ++finished;
+        }
+    };
+    EXPECT_CALL(*service_, GetDataIfAvailable(testing::_, testing::_, testing::_, testing::_))
+        .Times(requests).WillRepeatedly([&](const auto &key, const auto &, auto remote, auto) {
+            delayed.emplace_back(key, iface_cast<IDelayDataCallback>(remote));
+            return E_OK;
+        });
+    EXPECT_CALL(*service_, ClearAsynProcessByKey(testing::_)).Times(requests).WillRepeatedly(testing::Return(E_OK));
+    for (int i = 0; i < requests; ++i) {
+        params.query.key = "udmf://drag/com.test.auth/pending-" + std::to_string(i);
+        ASSERT_EQ(client.StartAsyncDataRetrieval(params), E_OK);
+    }
+    for (int i = 0; i < requests; ++i) {
+        ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    }
+    ASSERT_EQ(delayed.size(), requests);
+    EXPECT_FALSE(AuthTaskScheduler::RunNext());
+    UnifiedData data;
+    data.AddRecord(std::make_shared<PlainText>("delayed", ""));
+    for (auto &[key, callback] : delayed) {
+        ASSERT_NE(callback, nullptr);
+        callback->DelayDataCallback(key, data);
+        callback->DelayDataCallback(key, data);
+    }
+    for (int i = 0; i < requests * 3; ++i) {
+        ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    }
+    EXPECT_EQ(finished, requests);
+    EXPECT_FALSE(AuthTaskScheduler::RunNext());
+}
+
+HWTEST_F(UdmfAsyncAuthBoundaryTest, Clear_ReentrantStartWaitsForOldCleanup, TestSize.Level1)
+{
+    auto &client = UdmfAsyncClient::GetInstance();
+    GetDataParams params {};
+    params.query = { .key = "udmf://drag/com.test.auth/reuse", .intention = UD_INTENTION_DRAG };
+    params.progressIndicator = ProgressIndicator::NONE;
+    params.progressListener = [](auto, auto) {};
+    EXPECT_CALL(*service_, GetDataIfAvailable(params.query.key, testing::_, testing::_, testing::_))
+        .Times(2).WillRepeatedly(testing::Return(E_NOT_FOUND));
+    EXPECT_CALL(*service_, ClearAsynProcessByKey(params.query.key))
+        .WillOnce([&](const auto &) {
+            EXPECT_EQ(client.StartAsyncDataRetrieval(params), E_OK);
+            EXPECT_EQ(client.StartAsyncDataRetrieval(params), E_IDEMPOTENT_ERROR);
+            EXPECT_FALSE(AuthTaskScheduler::RunNext());
+            return E_OK;
+        })
+        .WillOnce(testing::Return(E_OK));
+    ASSERT_EQ(client.StartAsyncDataRetrieval(params), E_OK);
+    ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    EXPECT_FALSE(AuthTaskScheduler::RunNext());
+    EXPECT_EQ(client.Cancel(params.query.key), E_ERROR);
+}
+
+HWTEST_F(UdmfAsyncAuthBoundaryTest, Shutdown_RejectsLateCallbacksAndReleasesRequests, TestSize.Level1)
+{
+    UdmfAsyncClient client;
+    GetDataParams params {};
+    params.query.key = "pending";
+    auto helper = std::make_shared<UdmfAsyncClient::Request>(params);
+    client.requests_.emplace(params.query.key, helper);
+    client.Shutdown();
+    EXPECT_TRUE(helper->canceled.load());
+    EXPECT_TRUE(client.requests_.empty());
+    client.PushTaskToExecutor([] { ADD_FAILURE() << "Task queued after shutdown"; });
+    EXPECT_FALSE(AuthTaskScheduler::RunNext());
+    EXPECT_EQ(client.CancelOnSingleTask(), E_ERROR);
+}
+
+HWTEST_F(UdmfAsyncAuthBoundaryTest, ServiceUnavailable_CleansUpWithoutExtraCallback, TestSize.Level1)
+{
+    auto &client = UdmfAsyncClient::GetInstance();
+    GetDataParams params {};
+    params.query = { .key = "udmf://drag/com.test.auth/unavailable", .intention = UD_INTENTION_DRAG };
+    params.progressIndicator = ProgressIndicator::NONE;
+    params.progressListener = [](auto, auto) { ADD_FAILURE() << "Unexpected listener invocation"; };
+    EXPECT_CALL(*service_, GetInstance()).WillOnce(testing::Return(nullptr)).WillOnce(testing::Return(client_));
+    EXPECT_CALL(*service_, ClearAsynProcessByKey(params.query.key)).WillOnce(testing::Return(E_OK));
+    ASSERT_EQ(client.StartAsyncDataRetrieval(params), E_OK);
+    ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    EXPECT_EQ(client.Cancel(params.query.key), E_ERROR);
+}
+
+HWTEST_F(UdmfAsyncAuthBoundaryTest, ProgressSetupFailure_KeepsRetrievalUntilCompletion, TestSize.Level1)
+{
+    auto &client = UdmfAsyncClient::GetInstance();
+    GetDataParams params {};
+    params.query.key = "udmf://drag/com.test.auth/no-dialog";
+    params.query.intention = UD_INTENTION_DRAG;
+    params.progressIndicator = ProgressIndicator::DEFAULT;
+    std::vector<int32_t> progress;
+    params.progressListener = [&](ProgressInfo info, auto) { progress.push_back(info.progress); };
+    EXPECT_CALL(*service_, SetData(testing::_, testing::_, testing::_, testing::_))
+        .WillOnce(testing::Return(E_ERROR));
+    EXPECT_CALL(*service_, ClearAsynProcessByKey(params.query.key)).WillOnce(testing::Return(E_OK));
+    EXPECT_CALL(*service_, GetDataIfAvailable(params.query.key, testing::_, testing::_, testing::_))
+        .WillOnce([](const auto &, const auto &, auto, auto data) {
+            data->AddRecord(std::make_shared<PlainText>("text", "abstract"));
+            return E_OK;
+        });
+    ASSERT_EQ(client.StartAsyncDataRetrieval(params), E_OK);
+    ASSERT_TRUE(AuthTaskScheduler::RunNext()); // No dialog key yet.
+    ASSERT_TRUE(AuthTaskScheduler::RunLast()); // Setup returns without waiting for the data.
+    EXPECT_EQ(client.StartAsyncDataRetrieval(params), E_IDEMPOTENT_ERROR);
+    ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    ASSERT_TRUE(AuthTaskScheduler::RunNext());
+    EXPECT_FALSE(AuthTaskScheduler::RunNext());
+    EXPECT_EQ(progress, (std::vector<int32_t>{ 10, 100 }));
+}
+
+/**
+ * @tc.name: StartAsyncDataRetrieval_ClearedDuringSync_NoRetry
+ * @tc.desc: Cancel during the sync query and suppress its retry.
+ * @tc.type: FUNC
+ * @tc.author: agent
+ */
+HWTEST_F(UdmfAsyncAuthBoundaryTest, StartAsyncDataRetrieval_ClearedDuringSync_NoRetry, TestSize.Level1)
+{
+    auto &client = UdmfAsyncClient::GetInstance();
+    GetDataParams params {};
+    params.query.key = "udmf://drag/com.test.auth/cancel-sync";
+    params.query.intention = UD_INTENTION_DRAG;
+    params.progressIndicator = ProgressIndicator::NONE;
+    for (auto state : { AsyncTaskStatus::ASYNC_RUNNING, AsyncTaskStatus::ASYNC_SUCCESS }) {
+        auto listener = std::make_shared<int>(0);
+        std::weak_ptr<int> weak = listener;
+        params.progressListener = [listener](auto, auto) { ++*listener; };
+        EXPECT_CALL(*service_, ClearAsynProcessByKey(params.query.key)).WillOnce(testing::Return(E_OK));
+        EXPECT_CALL(*service_, ObtainAsynProcess(testing::_)).WillOnce([&, state](AsyncProcessInfo &info) {
+            info.syncStatus = state;
+            EXPECT_EQ(client.Cancel(params.query.key), E_OK);
+            EXPECT_TRUE(AuthTaskScheduler::RunNext());
+            return E_OK;
+        });
+        ASSERT_EQ(client.StartAsyncDataRetrieval(params), E_OK);
+        params.progressListener = nullptr;
+        ASSERT_TRUE(AuthTaskScheduler::RunNext());
+        EXPECT_FALSE(AuthTaskScheduler::RunNext());
+        EXPECT_EQ(*listener, 0);
+        listener.reset();
+        EXPECT_TRUE(weak.expired());
+    }
+}
+
 /**
  * @tc.name:
  * StartAsyncDataRetrieval_EmptyDelayedResult_ReportsNotFoundAndClearsTask
@@ -1238,20 +1593,17 @@ HWTEST_F(UdmfAsyncAuthBoundaryTest, StartAsyncDataRetrieval_LateErrorAfterClearO
             oldCallback->DelayDataCallback(key, UnifiedData());
             EXPECT_TRUE(AuthTaskScheduler::RunLast());
             EXPECT_EQ(oldErrors, 1);
+            // A duplicate result can arrive before the progress task clears the helper.
+            oldCallback->DelayDataCallback(key, UnifiedData());
+            EXPECT_TRUE(AuthTaskScheduler::RunLast());
+            EXPECT_EQ(oldErrors, 1);
             EXPECT_TRUE(AuthTaskScheduler::RunNext());
-            EXPECT_EQ(clears, 1);
-            // Old retrieval is still on the stack: its helper is alive, but no map
-            // entry exists.
+            EXPECT_EQ(clears, 0);
+            // An early callback cannot release the key before the original IPC returns.
             oldCallback->DelayDataCallback(key, UnifiedData());
             EXPECT_TRUE(AuthTaskScheduler::RunLast());
             EXPECT_EQ(oldErrors, 1);
-            EXPECT_EQ(UdmfAsyncClient::GetInstance().StartAsyncDataRetrieval(newParams), E_OK);
-            // The new helper now owns the same key; the old callback must fail the
-            // identity check.
-            oldCallback->DelayDataCallback(key, UnifiedData());
-            EXPECT_TRUE(AuthTaskScheduler::RunLast());
-            EXPECT_EQ(oldErrors, 1);
-            EXPECT_EQ(newErrors, 0);
+            EXPECT_EQ(UdmfAsyncClient::GetInstance().StartAsyncDataRetrieval(newParams), E_IDEMPOTENT_ERROR);
             return E_OK;
         })
         .WillOnce([&](const auto &, const auto &, auto remote, auto) {
@@ -1261,6 +1613,8 @@ HWTEST_F(UdmfAsyncAuthBoundaryTest, StartAsyncDataRetrieval_LateErrorAfterClearO
     ASSERT_EQ(UdmfAsyncClient::GetInstance().StartAsyncDataRetrieval(oldParams), E_OK);
     ASSERT_TRUE(AuthTaskScheduler::RunNext());
     ASSERT_NE(oldCallback, nullptr);
+    EXPECT_EQ(clears, 1);
+    ASSERT_EQ(UdmfAsyncClient::GetInstance().StartAsyncDataRetrieval(newParams), E_OK);
     // The original retrieval returned: only its weak reference remains in the old
     // callback.
     oldCallback->DelayDataCallback(key, UnifiedData());

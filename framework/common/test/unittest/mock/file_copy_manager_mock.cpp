@@ -14,6 +14,7 @@
  */
 
 #define LOG_TAG "UdmfCopyFileMock"
+#include "file_copy_manager_mock.h"
 #include "copy/file_copy_manager.h"
 
 #include <cstring>
@@ -40,7 +41,7 @@ FileCopyManager &FileCopyManager::GetInstance()
 
 int32_t FileCopyManager::Copy(const std::string &srcUri, const std::string &destUri, ProcessCallback &processCallback)
 {
-    return 0;
+    return Test::g_onCopy ? Test::g_onCopy() : 0;
 }
 
 int32_t FileCopyManager::ExecRemote(std::shared_ptr<FileInfos> infos, ProcessCallback &processCallback)
@@ -55,6 +56,9 @@ int32_t FileCopyManager::Cancel(const bool isKeepFiles)
 
 int32_t FileCopyManager::Cancel(const std::string &srcUri, const std::string &destUri, const bool isKeepFiles)
 {
+    if (Test::g_onCancel) {
+        Test::g_onCancel();
+    }
     return 0;
 }
 

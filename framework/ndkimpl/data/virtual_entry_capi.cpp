@@ -302,6 +302,13 @@ bool IsValidVirtualFileInfo(const OH_UDMF_VirtualFileInfo *info)
 {
     return info != nullptr && info->cid == NdkStructId::UDMF_VIRTUAL_FILE_INFO_STRUCT_ID && info->info_ != nullptr;
 }
+
+void ReplaceVirtualEntry(OH_UdsFileUri *fileUri, std::shared_ptr<OHOS::UDMF::NdkVirtualEntryInfo> entry)
+{
+    // Release the previous entry after unlocking, since its finalizer can call back into the file URI.
+    std::lock_guard<std::mutex> lock(fileUri->mutex);
+    fileUri->virtualEntry_.swap(entry);
+}
 } // namespace
 
 OH_UDMF_VirtualItem *OH_UDMF_CreateVirtualFileItem(const char *name, const char *id, int64_t modifyTime)
@@ -421,8 +428,7 @@ int OH_UDMF_SetFileUriVirtualEntry(OH_UdsFileUri *fileUri, const OH_UDMF_Virtual
     if (IsInvalidUdsObjectPtr(fileUri, NdkStructId::UDS_FILE_URI_STRUCT_ID) || !IsValidVirtualFileInfo(info)) {
         return UDMF_E_INVALID_PARAM;
     }
-    std::lock_guard<std::mutex> lock(fileUri->mutex);
-    fileUri->virtualEntry_ = info->info_;
+    ReplaceVirtualEntry(fileUri, info->info_);
     return UDMF_E_OK;
 }
 
@@ -431,7 +437,6 @@ int OH_UDMF_ClearFileUriVirtualEntry(OH_UdsFileUri *fileUri)
     if (IsInvalidUdsObjectPtr(fileUri, NdkStructId::UDS_FILE_URI_STRUCT_ID)) {
         return UDMF_E_INVALID_PARAM;
     }
-    std::lock_guard<std::mutex> lock(fileUri->mutex);
-    fileUri->virtualEntry_.reset();
+    ReplaceVirtualEntry(fileUri, nullptr);
     return UDMF_E_OK;
 }

@@ -17,6 +17,7 @@
 #ifndef TEXT_EMBEDDING_NAPI_H
 #define TEXT_EMBEDDING_NAPI_H
 
+#include <memory>
 #include <uv.h>
 #include <refbase.h>
 
@@ -41,6 +42,7 @@ public:
     static napi_value TextConstructor(napi_env env, napi_callback_info info);
     static void Destructor(napi_env env, void *nativeObject, void *finalize);
     struct AsyncGetTextEmbeddingModelData {
+        std::shared_ptr<IAipCoreManager> manager;
         napi_async_work asyncWork;
         napi_deferred deferred;
         ModelConfigData config;
@@ -48,6 +50,7 @@ public:
         int32_t ret;
     };
     struct AsyncGetSupportedCloudModelData {
+        std::shared_ptr<IAipCoreManager> manager;
         napi_async_work asyncWork;
         napi_deferred deferred;
         std::vector<CloudModelInfo> results;
@@ -60,7 +63,7 @@ private:
     static bool GetEmbeddingStringAsyncExecution(napi_env env, napi_deferred deferred, std::string str);
     static bool GetEmbeddingArrayAsyncExecution(napi_env env, napi_deferred deferred, std::vector<std::string> text);
     static bool SplitTextAsyncExecution(napi_env env, napi_deferred deferred, std::string strArg, int32_t configSize,
-        double configOverlap);
+        double configOverlap, std::shared_ptr<IAipCoreManager> manager);
     static napi_value StringType(napi_env env, napi_value args, napi_value promise, napi_deferred deferred);
     static napi_value ArrayType(napi_env env, napi_value args, napi_value promise, napi_deferred deferred);
     static bool ValidateAndDealArrayArgs(napi_env env, napi_value args, std::vector<std::string> &strArr);
@@ -92,10 +95,7 @@ private:
     static bool ParseModelInfo(napi_env env, napi_value arg, ModelConfigData *textModelConfig);
     static bool ParseNetworkPolicy(napi_env env, napi_value arg, ModelConfigData *textModelConfig);
 
-    static thread_local napi_ref sConstructor_;
-    static AipCoreManagerHandle textAipCoreMgrHandle_;
     napi_env env_;
-    static IAipCoreManager *textAipCoreManager_;
 };
 } // namespace DataIntelligence
 } // namespace OHOS

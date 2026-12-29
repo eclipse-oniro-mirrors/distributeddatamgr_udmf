@@ -19,11 +19,11 @@
 #include <filesystem>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 #include "copy/file_copy_manager.h"
 #include "copy/file_size_utils.h"
 #include "file_uri.h"
 #include "logger.h"
-#include "udmf_async_client.h"
 #include "unified_html_record_process.h"
 
 namespace OHOS {
@@ -34,41 +34,48 @@ static constexpr int32_t PROGRESS_INCRE = 80;
 static constexpr int32_t MAX_PROGRESS = 99;
 static constexpr int32_t DFS_CANCEL_STATUS = 204;
 
+UdmfCopyFile::UdmfCopyFile()
+{
+    Storage::DistributedFile::FileCopyManager::GetInstance();
+}
+
 UdmfCopyFile &UdmfCopyFile::GetInstance()
 {
     static UdmfCopyFile udmfCopyFile;
     return udmfCopyFile;
 }
 
-Status UdmfCopyFile::Copy(std::shared_ptr<AsyncHelper> asyncHelper)
+Status UdmfCopyFile::Copy(const RequestPtr &request)
 {
-    CopyContext context(asyncHelper);
+    CopyContext context(request);
 
-    if (context.asyncHelper->progressQueue.IsCancel()) {
+    if (context.request->canceled) {
         LOG_INFO(UDMF_CLIENT, "Copy file cancel");
         return E_COPY_CANCELED;
     }
 
-    if (!IsDirectory(context.asyncHelper->destUri, false)) {
+    if (!IsDirectory(context.request->destUri, false)) {
         LOG_ERROR(UDMF_CLIENT, "DestUri is not directory.");
         return E_FS_ERROR;
     }
 
-    for (const auto &record : context.asyncHelper->data->GetRecords()) {
+    for (const auto &record : context.request->data->GetRecords()) {
         if (!HandleRecord(record, context)) {
             break;
         }
     }
 
-    HandleUris(context);
-    context.asyncHelper->data = context.processedData;
+    if (context.status != E_COPY_CANCELED) {
+        HandleUris(context);
+    }
+    context.request->data = context.processedData;
     LOG_INFO(UDMF_CLIENT, "Copy end.");
-    return context.status->load();
+    return context.status;
 }
 
 void UdmfCopyFile::HandleUris(CopyContext &context)
 {
-    for (const auto &record : context.asyncHelper->data->GetRecords()) {
+    for (const auto &record : context.request->data->GetRecords()) {
         if (record == nullptr) {
             continue;
         }
@@ -76,11 +83,11 @@ void UdmfCopyFile::HandleUris(CopyContext &context)
             std::string srcUri = uri.dfsUri.empty() ? uri.authUri : uri.dfsUri;
             if (IsDirectory(srcUri, true)) {
                 LOG_ERROR(UDMF_CLIENT, "Source cannot be directory.");
-                context.status->store(E_COPY_FILE_FAILED);
+                context.status = E_COPY_FILE_FAILED;
                 continue;
             }
-            std::string destUri = ConstructDestUri(context.asyncHelper->destUri, srcUri);
-            if (context.asyncHelper->fileConflictOptions == FileConflictOptions::SKIP && IsFile(destUri, false)) {
+            std::string destUri = ConstructDestUri(context.request->destUri, srcUri);
+            if (context.request->fileConflictOptions == FileConflictOptions::SKIP && IsFile(destUri, false)) {
                 LOG_INFO(UDMF_CLIENT, "File has existed, skip.");
                 continue;
             }
@@ -91,7 +98,7 @@ void UdmfCopyFile::HandleUris(CopyContext &context)
             UpdateUriInfo(destUri, record, uri);
         }
     }
-    UnifiedHtmlRecordProcess::RebuildHtmlRecord(*(context.asyncHelper->data));
+    UnifiedHtmlRecordProcess::RebuildHtmlRecord(*(context.request->data));
 }
 
 void UdmfCopyFile::UpdateUriInfo(const std::string &destUri, const std::shared_ptr<UnifiedRecord> &record,
@@ -124,12 +131,12 @@ bool UdmfCopyFile::HandleRecord(const std::shared_ptr<UnifiedRecord> &record, Co
     }
     if (IsDirectory(srcUri, true)) {
         LOG_ERROR(UDMF_CLIENT, "Source cannot be directory.");
-        context.status->store(E_COPY_FILE_FAILED);
+        context.status = E_COPY_FILE_FAILED;
         return true;
     }
 
-    std::string destFileUri = ConstructDestUri(context.asyncHelper->destUri, srcUri);
-    if (context.asyncHelper->fileConflictOptions == FileConflictOptions::SKIP && IsFile(destFileUri, false)) {
+    std::string destFileUri = ConstructDestUri(context.request->destUri, srcUri);
+    if (context.request->fileConflictOptions == FileConflictOptions::SKIP && IsFile(destFileUri, false)) {
         LOG_INFO(UDMF_CLIENT, "File has existed, skip.");
         return true;
     }
@@ -139,50 +146,107 @@ bool UdmfCopyFile::HandleRecord(const std::shared_ptr<UnifiedRecord> &record, Co
 bool UdmfCopyFile::CopyFile(const std::string &srcUri, const std::string &destFileUri,
                             const std::shared_ptr<UnifiedRecord> &record, CopyContext &context)
 {
-    uint64_t fileSize = 0;
-    using ProcessCallBack = std::function<void(uint64_t processSize, uint64_t totalFileSize)>;
-    ProcessCallBack listener = [this, &fileSize, &srcUri, &destFileUri, &context](
-        uint64_t processSize, uint64_t totalFileSize) {
-        fileSize = totalFileSize;
-        HandleProgress(srcUri, destFileUri, context, processSize);
+    auto progress = std::make_shared<FileProgress>(context);
+    std::weak_ptr<FileProgress> weak = progress;
+    using ProcessCallback = Storage::DistributedFile::FileCopyManager::ProcessCallback;
+    ProcessCallback listener = [srcUri, destFileUri, weak](uint64_t processSize, uint64_t totalFileSize) {
+        if (auto state = weak.lock()) {
+            HandleProgress(srcUri, destFileUri, *state, processSize, totalFileSize);
+        }
     };
-    auto ret = Storage::DistributedFile::FileCopyManager::GetInstance().Copy(srcUri, destFileUri, listener);
-    if (ret == DFS_CANCEL_STATUS) {
-        context.status->store(E_COPY_CANCELED);
+    // Check cancellation and publish the current file together, just before entering DFS.
+    auto cancel = [weak, srcUri, destFileUri] {
+        if (auto state = weak.lock()) {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            state->CancelLocked(srcUri, destFileUri);
+        }
+    };
+    if (!UdmfAsyncClient::GetInstance().BindCopyCancel(context.request, std::move(cancel))) {
+        context.status = E_COPY_CANCELED;
         return false;
-    } else if (ret != E_OK) {
-        LOG_ERROR(UDMF_CLIENT, "Copy failed. errno=%{public}d", ret);
-        context.status->store(E_COPY_FILE_FAILED);
-        return true;
+    }
+    auto ret = Storage::DistributedFile::FileCopyManager::GetInstance().Copy(srcUri, destFileUri, listener);
+    auto status = progress->Finish(ret);
+    if (status != E_OK) {
+        context.status = status;
+        return status != E_COPY_CANCELED;
     }
 
-    context.finishSize += fileSize;
+    context.finishSize += progress->fileSize;
     record->SetFileUri(destFileUri);
     context.processedData->AddRecord(record);
     return true;
 }
 
-void UdmfCopyFile::HandleProgress(const std::string &srcUri, const std::string &destFileUri,
-    CopyContext &context, uint64_t processSize)
+void UdmfCopyFile::FileProgress::CancelLocked(const std::string &srcUri, const std::string &destFileUri)
 {
-    if (context.asyncHelper->progressQueue.IsCancel()) {
+    if (!active || cancel.valid()) {
+        return;
+    }
+    cancel = std::async(std::launch::async, [srcUri, destFileUri] {
+        return Storage::DistributedFile::FileCopyManager::GetInstance().Cancel(srcUri, destFileUri);
+    });
+}
+
+Status UdmfCopyFile::FileProgress::Finish(int32_t result)
+{
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        active = false;
+        ready.wait(lock, [this] { return !notifying; });
+    }
+    // DFS also accepts Cancel after a transfer has ended. Only Copy reports its outcome.
+    if (cancel.valid()) {
+        auto ret = cancel.get();
+        if (ret != E_OK) {
+            LOG_ERROR(UDMF_CLIENT, "Cancel failed. errno=%{public}d", ret);
+        }
+    }
+    if (result == DFS_CANCEL_STATUS) {
+        return E_COPY_CANCELED;
+    }
+    if (result != E_OK) {
+        LOG_ERROR(UDMF_CLIENT, "Copy failed. errno=%{public}d", result);
+        return E_COPY_FILE_FAILED;
+    }
+    return E_OK;
+}
+
+void UdmfCopyFile::HandleProgress(const std::string &srcUri, const std::string &destFileUri,
+    FileProgress &progress, uint64_t processSize, uint64_t totalFileSize)
+{
+    std::unique_lock<std::mutex> lock(progress.mutex);
+    progress.ready.wait(lock, [&progress] { return !progress.active || !progress.notifying; });
+    if (!progress.active || progress.cancel.valid()) {
+        return;
+    }
+    progress.fileSize = totalFileSize;
+    if (progress.helper->canceled) {
         LOG_INFO(UDMF_CLIENT, "Cancel copy.");
-        auto statusPtr = context.status;
-        std::thread([srcUri, destFileUri, statusPtr]() {
-            auto ret = Storage::DistributedFile::FileCopyManager::GetInstance().Cancel(srcUri, destFileUri);
-            if (ret != E_OK) {
-                LOG_ERROR(UDMF_CLIENT, "Cancel failed. errno=%{public}d", ret);
-                statusPtr->store(E_COPY_FILE_FAILED);
-            }
-        }).detach();
+        progress.CancelLocked(srcUri, destFileUri);
         return;
     }
 
-    context.totalSize = std::max(context.totalSize, uint64_t(1));
+    auto totalSize = progress.totalSize;
+    if (totalSize == 0) {
+        totalSize = 1;
+    }
     auto processNum = std::min(PROGRESS_COPY_START +
-        int32_t((context.finishSize + processSize) * PROGRESS_INCRE / context.totalSize), MAX_PROGRESS);
-    ProgressInfo progressInfo = { .progress = processNum, .errorCode = E_OK };
-    UdmfAsyncClient::GetInstance().CallProgress(context.asyncHelper, progressInfo, nullptr);
+        int32_t((progress.finishSize + processSize) * PROGRESS_INCRE / totalSize), MAX_PROGRESS);
+    // Serialize DFS notifications without holding the file lock across the listener.
+    struct NotificationGuard {
+        FileProgress &state;
+        ~NotificationGuard()
+        {
+            std::lock_guard<std::mutex> guard(state.mutex);
+            state.notifying = false;
+            state.ready.notify_all();
+        }
+    };
+    progress.notifying = true;
+    lock.unlock();
+    NotificationGuard guard { progress };
+    UdmfAsyncClient::GetInstance().ReportProgress(progress.helper, processNum);
 }
 
 std::string UdmfCopyFile::ConstructDestUri(const std::string &destUri, const std::string &srcUri)

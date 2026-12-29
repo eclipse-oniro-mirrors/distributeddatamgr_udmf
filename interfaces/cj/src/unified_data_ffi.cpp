@@ -22,6 +22,7 @@
 #include "unified_data_parameter_parse.h"
 #include "cj_common_ffi.h"
 
+#include "udmf_log.h"
 #include "utils.h"
 
 using namespace OHOS::FFI;
@@ -107,16 +108,16 @@ CUnifiedDataProperties FfiUDMFGetProperties(int64_t unifiedDataId)
         return ret;
     }
     std::shared_ptr<UDMF::UnifiedDataProperties> uni = data->unifiedData_->GetProperties();
-    int32_t code = NO_ERROR;
-    ParseParameters(uni->extras, ret.extras, code);
-    if (code != NO_ERROR) {
-        return ret;
-    }
     ret.tag = Utils::MallocCString(uni->tag);
     ret.timestamp = uni->timestamp;
     // In arkts initial enum value is not public ,so use public initial value CROSS_APP.
     if (uni->shareOptions == IN_APP || uni->shareOptions == CROSS_APP) {
         ret.shareOptions = uni->shareOptions;
+    }
+    int32_t code = NO_ERROR;
+    ParseParameters(uni->extras, ret.extras, code);
+    if (code != NO_ERROR) {
+        LOGE("Failed to convert data extras, code=%{public}d", code);
     }
     return ret;
 }
@@ -141,16 +142,8 @@ FFI_EXPORT void FfiUDMFFreeDataProperties(CUnifiedDataProperties *properties)
     if (properties == nullptr) {
         return;
     }
-    CParameters *p = properties->extras.head;
-    for (int64_t i = 0; i < properties->extras.size; i++) {
-        free(p[i].key);
-        free(p[i].value);
-        p[i].key = nullptr;
-        p[i].value = nullptr;
-    }
-    free(p);
+    FreeParameters(properties->extras);
     free(properties->tag);
-    p = nullptr;
     properties->tag = nullptr;
 }
 

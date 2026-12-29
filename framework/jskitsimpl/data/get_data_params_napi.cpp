@@ -26,7 +26,26 @@ namespace UDMF {
 static constexpr int32_t PROGRESS_INIT = 0;
 static constexpr int32_t PROGRESS_ALL_FINISHED = 100;
 static constexpr size_t MAX_TYPE_COUNT = 1000;
-ConcurrentMap<std::string, napi_threadsafe_function> GetDataParamsNapi::tsfns;
+
+namespace {
+struct ProgressCallback {
+    ~ProgressCallback()
+    {
+        Release();
+    }
+
+    void Release()
+    {
+        if (tsfn != nullptr) {
+            napi_release_threadsafe_function(tsfn, napi_tsfn_release);
+            tsfn = nullptr;
+        }
+    }
+
+    std::mutex mutex;
+    napi_threadsafe_function tsfn = nullptr;
+};
+} // namespace
 
 bool GetDataParamsNapi::Convert2NativeValue(napi_env env, napi_value in,
     GetDataParams &getDataParams, const std::string &key)
@@ -83,46 +102,41 @@ bool GetDataParamsNapi::Convert2NativeValue(napi_env env, napi_value in,
 }
 
 bool GetDataParamsNapi::SetProgressListener(napi_env env, GetDataParams &getDataParams,
-    napi_value callback, const std::string &key)
+    napi_value callback, const std::string &)
 {
-    LOG_DEBUG(UDMF_KITS_NAPI, "Start.");
-    tsfns.Compute(key, [&](const std::string &key, napi_threadsafe_function &tsfn) {
-        if (tsfn != nullptr) {
-            LOG_WARN(UDMF_KITS_NAPI, "Listener has existed!");
-            napi_release_threadsafe_function(tsfn, napi_tsfn_release);
-            tsfn = nullptr;
-        }
-        napi_value workName;
-        napi_create_string_utf8(env, "threadsafe_function", NAPI_AUTO_LENGTH, &workName);
-        auto status = napi_create_threadsafe_function(env, callback, nullptr, workName, 0, 1, nullptr,
-            nullptr, nullptr, CallProgressListener, &tsfn);
-        if (status != napi_ok) {
-            LOG_ERROR(UDMF_KITS_NAPI, "napi_create_threadsafe_function failed, status=%{public}d", status);
-            return false;
-        }
-        return true;
-    });
+    // Copies of this request share the handle. Reusing a business key creates a separate listener.
+    auto listener = std::make_shared<ProgressCallback>();
+    napi_value workName = nullptr;
+    NAPI_CALL_BASE(env, napi_create_string_utf8(env, "threadsafe_function", NAPI_AUTO_LENGTH, &workName), false);
+    auto status = napi_create_threadsafe_function(env, callback, nullptr, workName, 0, 1, nullptr,
+        nullptr, nullptr, CallProgressListener, &listener->tsfn);
+    if (status != napi_ok) {
+        LOG_ERROR(UDMF_KITS_NAPI, "napi_create_threadsafe_function failed, status=%{public}d", status);
+        return false;
+    }
 
-    getDataParams.progressListener = [key](ProgressInfo progressInfo, std::shared_ptr<UnifiedData> data) {
-        bool listenerExist = tsfns.ComputeIfPresent(key, [&](const std::string &key, napi_threadsafe_function &tsfn) {
-            auto listenerArgs = CreateListenerArgs(progressInfo, data);
-            if (listenerArgs == nullptr) {
-                return false;
+    getDataParams.progressListener = [listener](ProgressInfo progressInfo, std::shared_ptr<UnifiedData> data) {
+        std::lock_guard<std::mutex> lock(listener->mutex);
+        if (listener->tsfn == nullptr) {
+            return;
+        }
+        auto args = CreateListenerArgs(progressInfo, data);
+        if (args == nullptr) {
+            listener->Release();
+            return;
+        }
+        auto status = napi_call_threadsafe_function(listener->tsfn, args, napi_tsfn_blocking);
+        if (status != napi_ok) {
+            LOG_ERROR(UDMF_KITS_NAPI, "napi_call_threadsafe_function failed, status=%{public}d", status);
+            DeleteListenerArgs(args);
+            if (status == napi_closing) {
+                // The runtime already dropped the caller's thread count.
+                listener->tsfn = nullptr;
             }
-            auto status = napi_call_threadsafe_function(tsfn, listenerArgs, napi_tsfn_blocking);
-            if (status != napi_ok) {
-                LOG_ERROR(UDMF_KITS_NAPI, "napi_call_threadsafe_function failed, status=%{public}d", status);
-                return false;
-            }
-            if (progressInfo.progress >= PROGRESS_ALL_FINISHED ||
-                progressInfo.progress < PROGRESS_INIT) {
-                napi_release_threadsafe_function(tsfn, napi_tsfn_release);
-                return false;
-            }
-            return true;
-        });
-        if (!listenerExist) {
-            LOG_INFO(UDMF_KITS_NAPI, "No listener exist.");
+        }
+        if (status != napi_ok || progressInfo.progress >= PROGRESS_ALL_FINISHED ||
+            progressInfo.progress < PROGRESS_INIT) {
+            listener->Release();
         }
     };
     return true;
@@ -131,6 +145,10 @@ bool GetDataParamsNapi::SetProgressListener(napi_env env, GetDataParams &getData
 void GetDataParamsNapi::CallProgressListener(napi_env env, napi_value callback, void *context, void *data)
 {
     ListenerArgs* listenerArgs = static_cast<ListenerArgs*>(data);
+    if (env == nullptr || callback == nullptr) {
+        DeleteListenerArgs(listenerArgs);
+        return;
+    }
     napi_value param[ListenerArgs::ARGV_SIZE];
 
     NapiDataUtils::SetValue(env, listenerArgs->progressInfo, param[0]);

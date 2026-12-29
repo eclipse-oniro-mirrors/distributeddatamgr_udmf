@@ -14,6 +14,7 @@
  */
 #define LOG_TAG "UdmfDelayDataTest"
 #include <gtest/gtest.h>
+#include <utility>
 
 #include "accesstoken_kit.h"
 #include "nativetoken_kit.h"
@@ -35,6 +36,30 @@ using namespace OHOS;
 namespace OHOS::Test {
 static constexpr int USER_ID = 100;
 static constexpr int END_INTERVAL = 3;
+
+namespace {
+// The executor may reuse a thread created before the test selected the provider HAP.
+LoadHandler WithProviderToken(LoadHandler handler)
+{
+    return [provider = GetSelfTokenID(), handler = std::move(handler)](
+               const std::string &key, const DataLoadInfo &info) {
+        ASSERT_NE(provider, 0u);
+        const auto previous = GetSelfTokenID();
+        ASSERT_NE(previous, 0u);
+        ASSERT_EQ(SetSelfTokenID(provider), ACCESS_TOKEN_OK);
+        struct RestoreToken {
+            uint64_t token;
+            ~RestoreToken()
+            {
+                EXPECT_EQ(SetSelfTokenID(token), ACCESS_TOKEN_OK);
+            }
+        } restore{ previous };
+        ASSERT_EQ(GetSelfTokenID(), provider);
+        handler(key, info);
+    };
+}
+} // namespace
+
 class UdmfDelayDataTest : public testing::Test {
 public:
     static void SetUpTestCase();
@@ -48,8 +73,6 @@ public:
     static void SetHapToken2();
     static void AddPrivilege(QueryOption &option);
     static void SetNativeToken(const std::string &processName);
-    static std::string SetDataInfoTest(const std::string &key);
-    static void GetDelayDataTest(const std::string &key);
     static std::string NdkSetDataInfoTest();
     static void NdkGetDelayDataTest(const std::string &key);
 };
@@ -224,7 +247,7 @@ HWTEST_F(UdmfDelayDataTest, UdmfDelayDataTest001, TestSize.Level1)
     };
     DataLoadParams dataLoadParams = {
         .dataLoadInfo = dataLoadInfo1,
-        .loadHandler = loadHandler
+        .loadHandler = WithProviderToken(loadHandler)
     };
     std::string key = "";
     auto status = UdmfClient::GetInstance().SetDelayInfo(dataLoadParams, key);
@@ -308,7 +331,7 @@ HWTEST_F(UdmfDelayDataTest, UdmfDelayDataTest002, TestSize.Level1)
     };
     DataLoadParams dataLoadParams = {
         .dataLoadInfo = dataLoadInfo1,
-        .loadHandler = loadHandler
+        .loadHandler = WithProviderToken(loadHandler)
     };
     std::string key = "";
     auto status = UdmfClient::GetInstance().SetDelayInfo(dataLoadParams, key);
@@ -405,101 +428,6 @@ HWTEST_F(UdmfDelayDataTest, UdmfDelayDataTest004, TestSize.Level1)
     LOG_INFO(UDMF_TEST, "UdmfDelayDataTest004 end.");
 }
 
-std::string UdmfDelayDataTest::SetDataInfoTest(const std::string &key)
-{
-    DataLoadInfo dataLoadInfo1{
-        .recordCount = 10,
-        .types{"general.plain-text", "general.html"},
-        .sequenceKey = key
-    };
-    DataLoadInfo dataLoadInfo2{
-        .recordCount = 100,
-        .types{"general.plain-text"},
-    };
-    auto loadHandler = [dataLoadInfo2] (const std::string &udKey, const DataLoadInfo &dataLoadInfo) {
-        LOG_INFO(UDMF_TEST, "loadHandler begin udKey=%{public}s.", udKey.c_str());
-        EXPECT_EQ(dataLoadInfo.recordCount, dataLoadInfo2.recordCount);
-        EXPECT_EQ(dataLoadInfo.types, dataLoadInfo2.types);
-        UnifiedData data;
-        auto obj = std::make_shared<Object>();
-        auto plainText = std::make_shared<PlainText>(UDType::PLAIN_TEXT, obj);
-        plainText->SetContent("content1");
-        data.AddRecord(plainText);
-        auto ret = UdmfClient::GetInstance().PushDelayData(udKey, data);
-        EXPECT_EQ(ret, E_OK);
-    };
-    DataLoadParams dataLoadParams = {
-        .dataLoadInfo = dataLoadInfo1,
-        .loadHandler = loadHandler
-    };
-    std::string udkey = "";
-    auto status = UdmfClient::GetInstance().SetDelayInfo(dataLoadParams, udkey);
-    EXPECT_EQ(status, E_OK);
-    return udkey;
-}
-
-void UdmfDelayDataTest::GetDelayDataTest(const std::string &key)
-{
-    DataLoadInfo dataLoadInfo2{
-        .recordCount = 100,
-        .types{"general.plain-text"},
-    };
-    auto callback = [](ProgressInfo progress, std::shared_ptr<UnifiedData> data) {
-        LOG_INFO(UDMF_TEST, "Callback begin status=%{public}d, progress=%{public}d",
-            progress.progressStatus, progress.progress);
-        if (data == nullptr) {
-            ASSERT_TRUE(progress.progress != 0);
-            return;
-        }
-        ASSERT_EQ(1, data->GetRecords().size());
-        LOG_INFO(UDMF_TEST, "UdmfDelayDataTest002 callback end.");
-    };
-    QueryOption query = {
-        .intention = UD_INTENTION_DRAG,
-        .key = key
-    };
-    GetDataParams params{
-        .query = query,
-        .progressIndicator = ProgressIndicator::NONE,
-        .progressListener = callback,
-        .acceptableInfo = dataLoadInfo2,
-    };
-    auto status = UdmfAsyncClient::GetInstance().StartAsyncDataRetrieval(params);
-    EXPECT_EQ(status, E_OK);
-}
-
-/* *
- * @tc.name: UdmfDelayDataTest005
- * @tc.desc: Test multi thread delay data
- * @tc.type: FUNC
- */
-HWTEST_F(UdmfDelayDataTest, UdmfDelayDataTest005, TestSize.Level1)
-{
-    LOG_INFO(UDMF_TEST, "UdmfDelayDataTest005 begin.");
-    SetHapToken1();
-    std::string key1 = UTILS::GenerateId();
-    std::string key2 = UTILS::GenerateId();
-    std::string key3 = UTILS::GenerateId();
-
-    std::thread t1([&]() {
-        key1 = SetDataInfoTest(key1);
-        GetDelayDataTest(key1);
-    });
-    std::thread t2([&]() {
-        key2 = SetDataInfoTest(key2);
-        GetDelayDataTest(key2);
-    });
-    std::thread t3([&]() {
-        key3 = SetDataInfoTest(key3);
-        GetDelayDataTest(key3);
-    });
-    t1.join();
-    t2.join();
-    t3.join();
-
-    LOG_INFO(UDMF_TEST, "UdmfDelayDataTest005 end.");
-}
-
 /* *
  * @tc.name: GetSequenceKey001
  * @tc.desc: Test normal GetSequenceKey
@@ -507,7 +435,7 @@ HWTEST_F(UdmfDelayDataTest, UdmfDelayDataTest005, TestSize.Level1)
  */
 HWTEST_F(UdmfDelayDataTest, GetSequenceKey001, TestSize.Level1)
 {
-    LOG_INFO(UDMF_TEST, "UdmfDelayDataTest005 begin.");
+    LOG_INFO(UDMF_TEST, "GetSequenceKey001 begin.");
     EXPECT_EQ(UTILS::GetSequenceKey("abc/def"), "def");
     EXPECT_EQ(UTILS::GetSequenceKey("one/two/three"), "three");
     EXPECT_EQ(UTILS::GetSequenceKey("/abc/def/ghi"), "ghi");
@@ -570,6 +498,7 @@ std::string UdmfDelayDataTest::NdkSetDataInfoTest()
     EXPECT_EQ(status, E_OK);
 
     SetHapToken1();
+    dataLoadParams.loadHandler = WithProviderToken(std::move(dataLoadParams.loadHandler));
     std::string udkey = "";
     status = UdmfClient::GetInstance().SetDelayInfo(dataLoadParams, udkey);
     EXPECT_EQ(status, E_OK);

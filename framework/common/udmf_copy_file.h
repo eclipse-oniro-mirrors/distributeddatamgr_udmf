@@ -18,34 +18,55 @@
 
 #include <string>
 #include <vector>
-#include <atomic>
+#include <condition_variable>
+#include <future>
+#include <mutex>
 
 #include "unified_data.h"
-#include "async_task_params.h"
+#include "udmf_async_client.h"
 
 namespace OHOS {
 namespace UDMF {
 
 class UdmfCopyFile {
+    using RequestPtr = UdmfAsyncClient::RequestPtr;
 public:
     static UdmfCopyFile &GetInstance();
-    Status Copy(std::shared_ptr<AsyncHelper> asyncHelper);
+    Status Copy(const RequestPtr &request);
 
 private:
     struct CopyContext {
-        std::shared_ptr<AsyncHelper> asyncHelper;
+        RequestPtr request;
         uint64_t finishSize = 0;
         uint64_t totalSize = 0;
-        std::shared_ptr<std::atomic<Status>> status = std::make_shared<std::atomic<Status>>(E_OK);
+        Status status = E_OK;
         std::shared_ptr<UnifiedData> processedData;
 
-        explicit CopyContext(std::shared_ptr<AsyncHelper> helper)
-            : asyncHelper(helper),
+        explicit CopyContext(const RequestPtr &helper)
+            : request(helper),
               totalSize(UdmfCopyFile::GetInstance().GetTotalSize(helper->data->GetFileUris())),
               processedData(std::make_shared<UnifiedData>()) {}
     };
 
-    UdmfCopyFile() = default;
+    struct FileProgress {
+        explicit FileProgress(const CopyContext &context)
+            : helper(context.request), finishSize(context.finishSize), totalSize(context.totalSize) {}
+
+        RequestPtr helper;
+        const uint64_t finishSize;
+        const uint64_t totalSize;
+        std::mutex mutex;
+        std::condition_variable ready;
+        bool notifying = false;
+        uint64_t fileSize = 0;
+        bool active = true;
+        std::future<int32_t> cancel;
+
+        void CancelLocked(const std::string &srcUri, const std::string &destFileUri);
+        Status Finish(int32_t result);
+    };
+
+    UdmfCopyFile();
     ~UdmfCopyFile() = default;
 
     bool HandleRecord(const std::shared_ptr<UnifiedRecord> &record, CopyContext &context);
@@ -54,8 +75,8 @@ private:
         UriInfo uri);
     bool CopyFile(const std::string &srcUri, const std::string &destFileUri,
         const std::shared_ptr<UnifiedRecord> &record, CopyContext &context);
-    void HandleProgress(const std::string &srcUri, const std::string &destFileUri,
-        CopyContext &context, uint64_t processSize);
+    static void HandleProgress(const std::string &srcUri, const std::string &destFileUri,
+        FileProgress &progress, uint64_t processSize, uint64_t totalFileSize);
     std::string ConstructDestUri(const std::string &destUri, const std::string &srcUri);
     uint64_t GetTotalSize(const std::vector<std::string> &uris);
     bool IsDirectory(const std::string &uri, bool isSource);

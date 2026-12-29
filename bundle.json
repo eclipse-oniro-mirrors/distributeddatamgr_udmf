@@ -103,7 +103,6 @@
             "header_files": [
               "async_task_params.h",
               "error_code.h",
-              "progress_queue.h",
               "unified_key.h",
               "unified_meta.h",
               "unified_types.h",

@@ -93,7 +93,7 @@ private:
     int64_t pixelMapId_ = 0;
 };
 
-char *CreateCStringFromString(const std::string &source);
+bool IsValidByteArray(const CArrUI8 &array);
 } // namespace UDMF
 } // namespace OHOS
 

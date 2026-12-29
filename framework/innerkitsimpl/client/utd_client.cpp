@@ -135,17 +135,15 @@ bool UtdClient::InitializeUtdTypes()
         result = false;
     }
 
-    std::vector<TypeDescriptorCfg> customUtd;
-    {
-        std::lock_guard<std::mutex> lock(customUtdMutex_);
-        utdFileInfo_ = CustomUtdStore::GetInstance().GetCustomUtdInfo(isHap, userId);
-        customUtd = CustomUtdStore::GetInstance().GetCustomUtd(isHap, userId);
-        lastLoadTime_ = duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
-    }
+    std::lock_guard<std::mutex> updateLock(updateUtdMutex_);
+    auto &store = CustomUtdStore::GetInstance();
+    auto info = store.GetCustomUtdInfo(isHap, userId);
+    auto customUtd = store.GetCustomUtd(isHap, userId);
+    auto dynamicUtd = store.GetDynamicUtd(isHap, userId);
 
-    auto dynamicUtd = CustomUtdStore::GetInstance().GetDynamicUtd(isHap, userId);
-
-    std::unique_lock<std::shared_mutex> lock(utdMutex_);
+    std::scoped_lock lock(customUtdMutex_, utdMutex_);
+    utdFileInfo_ = info;
+    lastLoadTime_ = duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
     descriptorCfgs_ = PresetTypeDescriptors::GetInstance().GetPresetTypes();
 
     LOG_INFO(UDMF_CLIENT, "get customUtd size:%{public}zu, dynamicUtd size:%{public}zu, file size:%{public}" PRIu64,
@@ -585,12 +583,7 @@ bool UtdClient::TryReloadCustomUtd()
         }
     }
     LOG_INFO(UDMF_CLIENT, "utd file has change, try reload custom utd info");
-    if (InitializeUtdTypes()) {
-        std::lock_guard<std::mutex> lock(customUtdMutex_);
-        utdFileInfo_ = info;
-        return true;
-    }
-    return false;
+    return InitializeUtdTypes();
 }
 
 bool UtdClient::IsBelongingType(const std::string &belongsTo, const std::string &typeId) const

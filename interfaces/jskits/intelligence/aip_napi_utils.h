@@ -16,6 +16,8 @@
 #ifndef AIP_NAPI_UTILS_H
 #define AIP_NAPI_UTILS_H
 
+#include <map>
+#include <memory>
 #include <type_traits>
 #include <variant>
 
@@ -25,14 +27,44 @@
 
 namespace OHOS {
 namespace DataIntelligence {
+struct EmbeddingContext {
+    napi_env env = nullptr;
+    napi_ref constructor = nullptr;
+    std::shared_ptr<IAipCoreManager> manager;
+};
+
+using EmbeddingContexts = std::map<napi_env, EmbeddingContext>;
+
+struct EmbeddingConstructorInfo {
+    std::string className;
+    napi_callback constructor;
+    const napi_property_descriptor *property;
+    size_t propertyCount;
+    const napi_property_descriptor *staticProperty;
+    size_t staticPropertyCount;
+};
+
+struct ModelCallbackData {
+    std::shared_ptr<IAipCoreManager> manager;
+    napi_async_work asyncWork;
+    napi_deferred deferred;
+    int32_t ret;
+};
+
 class AipNapiUtils {
 public:
     AipNapiUtils() = default;
     ~AipNapiUtils() = default;
 
+    static napi_value InitEmbeddingClass(napi_env env, napi_value exports, const EmbeddingConstructorInfo &info,
+        EmbeddingContexts &contexts, void (*cleanup)(void *));
+    static std::shared_ptr<IAipCoreManager> GetManager(napi_env env, const EmbeddingContexts &contexts);
+    static void CompleteGetModel(napi_env env, napi_deferred deferred, int32_t ret, const EmbeddingContexts &contexts);
+    static bool InitEmbedding(napi_env env, napi_value constructor, EmbeddingContexts &contexts,
+        void (*cleanup)(void *));
+    static void CleanupEmbedding(void *data, EmbeddingContexts &contexts);
     static bool LoadAlgoLibrary(const std::string &libraryName, AipCoreManagerHandle &aipMgrHandler);
     static bool UnLoadAlgoLibrary(AipCoreManagerHandle &aipMgrHandler);
-    static IAipCoreManager *GetAlgoObj(AipCoreManagerHandle &aipMgrHandler);
     static bool ValidateArgsType(napi_env env, napi_value *args, size_t argc,
         const std::vector<std::string> &expectedTypes);
     static bool TransJsToStr(napi_env env, napi_value value, std::string &str);

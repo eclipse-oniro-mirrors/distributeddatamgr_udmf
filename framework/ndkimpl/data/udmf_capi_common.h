@@ -120,6 +120,7 @@ struct OH_UdmfData {
     OH_UdmfRecord **records {nullptr};
     unsigned int recordsCount {0};
     std::mutex mutex;
+    uint64_t cacheVersion {0};
 };
 
 struct OH_UdmfProperty {

@@ -16,7 +16,8 @@
 
 #include "udmf_async_client.h"
 
-#include <sys/time.h>
+#include <unordered_map>
+#include <utility>
 #include "dataobs_mgr_client.h"
 #include "logger.h"
 #include "plain_text.h"
@@ -35,14 +36,11 @@ static constexpr size_t MAX_THREADS = 10;
 static constexpr size_t MIN_THREADS = 0;
 
 static constexpr int32_t START_ABILITY_INTERVAL = 500;
-static constexpr int32_t READ_PROGRESS_INTERVAL = 100;
-static constexpr int32_t UPDATA_TIMESTAMP_INTERVAL = 1000;
+static constexpr int32_t UPDATE_TIMESTAMP_INTERVAL = 1000;
 static constexpr int32_t SYNC_INTERVAL = 200;
 static constexpr int32_t MAX_SYNC_TIMES = 14;
-static constexpr uint64_t SEC_TO_MILLISEC = 1000;
-static constexpr uint64_t MICROSEC_TO_MILLISEC = 1000;
 
-static std::unordered_map<Status, int32_t> STATUS_MAP = {
+static const std::unordered_map<Status, int32_t> STATUS_MAP = {
     { E_INVALID_PARAMETERS, ListenerStatus::INVALID_PARAMETERS },
     { E_NOT_FOUND, ListenerStatus::DATA_NOT_FOUND },
     { E_SYNC_FAILED, ListenerStatus::SYNC_FAILED },
@@ -52,532 +50,523 @@ static std::unordered_map<Status, int32_t> STATUS_MAP = {
 
 static constexpr int32_t PROGRESS_ERROR = -1;
 static constexpr int32_t PROGRESS_INIT = 0;
-static constexpr int32_t PROGRESS_SYNC_FINSHED = 10;
+static constexpr int32_t PROGRESS_SYNC_FINISHED = 10;
 static constexpr int32_t PROGRESS_GET_DATA_FINISHED = 20;
 static constexpr int32_t PROGRESS_ALL_FINISHED = 100;
 
-UdmfAsyncClient::UdmfAsyncClient() = default;
-
+UdmfAsyncClient::UdmfAsyncClient()
+{
 #ifndef IOS_PLATFORM
-static UdmfExecutor udmfExecutor(MAX_THREADS, MIN_THREADS);
+    executor_ = std::make_unique<UdmfExecutor>(MAX_THREADS, MIN_THREADS);
 #endif
+}
+
+void UdmfAsyncClient::Shutdown()
+{
+#ifndef IOS_PLATFORM
+    // Keep requests alive until workers stop. Never wait for workers with mutex_ held.
+    decltype(requests_) helpers;
+    std::unique_ptr<UdmfExecutor> executor;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (const auto &[key, helper] : requests_) {
+            helper->canceled = true;
+        }
+        helpers.swap(requests_);
+        executor = std::move(executor_);
+    }
+    for (const auto &[key, request] : helpers) {
+        if (request->cancelCopy) {
+            request->cancelCopy();
+        }
+    }
+#endif
+}
 
 UdmfAsyncClient &UdmfAsyncClient::GetInstance()
 {
-    static UdmfAsyncClient instance;
-    return instance;
+    // IPC callbacks can outlive the pool. Keep the empty client available to reject late submissions.
+    static auto *instance = [] {
+        // Construct worker dependencies before the guard so they outlive the pool.
+        UdmfClient::GetInstance();
+#ifndef IOS_PLATFORM
+        UdmfCopyFile::GetInstance();
+        AAFwk::DataObsMgrClient::GetInstance();
+#endif
+        struct ShutdownGuard {
+            UdmfAsyncClient &client;
+            ~ShutdownGuard()
+            {
+                client.Shutdown();
+            }
+        };
+        auto *client = new UdmfAsyncClient();
+        static ShutdownGuard guard { *client };
+        return client;
+    }();
+    return *instance;
 }
 
 Status UdmfAsyncClient::StartAsyncDataRetrieval(const GetDataParams &params)
 {
 #ifndef IOS_PLATFORM
-    if (!IsParamValid(params)) {
+    if (params.query.key.empty() || params.query.intention != UD_INTENTION_DRAG || !params.progressListener) {
+        LOG_ERROR(UDMF_CLIENT, "Invalid async retrieval parameters");
         return E_INVALID_PARAMETERS;
     }
-    auto status = RegisterAsyncHelper(params);
-    if (status != E_OK) {
-        return status;
-    }
-    std::shared_ptr<AsyncHelper> asyncHelper;
-    {
-        std::lock_guard<std::mutex> lockMap(mutex_);
-        auto item = asyncHelperMap_.find(params.query.key);
-        if (item == asyncHelperMap_.end()) {
-            LOG_ERROR(UDMF_CLIENT, "RegisterAsyncHelper failed, key=%{public}s", params.query.key.c_str());
-            return E_ERROR;
-        }
-        asyncHelper = item->second;
-    }
-    if (asyncHelper == nullptr) {
-        LOG_ERROR(UDMF_CLIENT, "asyncHelper is nullptr");
+    auto request = std::make_shared<Request>(params);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (executor_ == nullptr) {
         return E_ERROR;
     }
-    if (params.progressIndicator == ProgressIndicator::DEFAULT) {
-        asyncHelper->progressQueue.SetClearable(false);
-        asyncHelper->invokeHapTask = udmfExecutor.Schedule(std::chrono::milliseconds(START_ABILITY_INTERVAL),
-            (std::bind(&UdmfAsyncClient::InvokeHapTask, this, params.query.key)));
+    auto [it, inserted] = requests_.try_emplace(request->query.key, request);
+    if (inserted) {
+        StartLocked(request);
+    } else if (it->second->state == State::CLEARING) {
+        // The service clears by key alone. Start the replacement only after that IPC returns.
+        it->second = request;
+    } else {
+        return E_IDEMPOTENT_ERROR;
     }
-    asyncHelper->getDataTask = udmfExecutor.Execute(std::bind(&UdmfAsyncClient::GetDataTask, this, params.query));
-    asyncHelper->progressTask = udmfExecutor.Execute(std::bind(&UdmfAsyncClient::ProgressTask, this, params.query.key));
 #endif
     return E_OK;
+}
+
+bool UdmfAsyncClient::IsCurrentLocked(const RequestPtr &request) const
+{
+    auto it = requests_.find(request->query.key);
+    return it != requests_.end() && it->second == request;
+}
+
+void UdmfAsyncClient::StartLocked(const RequestPtr &request)
+{
+#ifndef IOS_PLATFORM
+    // ExecutorPool only enqueues. Publish IDs under the same lock used by cancellation.
+    if (request->canceled) {
+        request->state = State::FINISHING;
+        ScheduleProgressLocked(request);
+        return;
+    }
+    request->state = State::RUNNING;
+    WeakRequest weak = request;
+    if (request->progressIndicator == ProgressIndicator::DEFAULT) {
+        // The default dialog timer also reserves the key for fast reads until its deadline.
+        ++request->activeTasks;
+        executor_->Schedule(std::chrono::milliseconds(START_ABILITY_INTERVAL), [this, weak] {
+            if (auto pending = weak.lock()) {
+                InvokeHapTask(pending);
+                FinishTask(pending);
+            }
+        });
+    }
+    request->getDataTask = executor_->Execute(std::bind(&UdmfAsyncClient::GetDataTask, this, weak));
+    if (request->progressIndicator == ProgressIndicator::DEFAULT) {
+        ScheduleProgressLocked(request, true);
+    }
+#endif
 }
 
 Status UdmfAsyncClient::Cancel(std::string businessUdKey)
 {
-    std::lock_guard<std::mutex> lockMap(mutex_);
-    auto item = asyncHelperMap_.find(businessUdKey);
-    if (item == asyncHelperMap_.end()) {
-        LOG_ERROR(UDMF_CLIENT, "No task can Cancel, key=%{public}s", businessUdKey.c_str());
+    std::unique_lock<std::mutex> lock(mutex_);
+    auto it = requests_.find(businessUdKey);
+    if (it == requests_.end() || it->second->state == State::CLEARING) {
         return E_ERROR;
     }
-    auto asyncHelper = item->second;
-    if (asyncHelper == nullptr) {
-        LOG_ERROR(UDMF_CLIENT, "asyncHelper is nullptr");
-        return E_ERROR;
-    }
-    asyncHelper->progressQueue.Cancel();
-    return E_OK;
+    return CancelLocked(it->second, lock);
 }
 
 Status UdmfAsyncClient::CancelOnSingleTask()
 {
-    std::lock_guard<std::mutex> lockMap(mutex_);
-    if (asyncHelperMap_.empty()) {
-        LOG_ERROR(UDMF_CLIENT, "No task can cancel");
+    return CancelSingle(nullptr);
+}
+
+Status UdmfAsyncClient::CancelSingle(const RequestPtr &expected)
+{
+    std::unique_lock<std::mutex> lock(mutex_);
+    RequestPtr single;
+    for (const auto &[key, request] : requests_) {
+        if (request->state == State::CLEARING) {
+            continue;
+        }
+        if (single != nullptr) {
+            return E_ERROR;
+        }
+        single = request;
+    }
+    if (single == nullptr || (expected != nullptr && expected != single)) {
         return E_ERROR;
     }
-    if (asyncHelperMap_.size() > 1) {
-        LOG_ERROR(UDMF_CLIENT, "Multiple tasks exist");
-        return E_ERROR;
+    return CancelLocked(single, lock);
+}
+
+Status UdmfAsyncClient::CancelLocked(const RequestPtr &request, std::unique_lock<std::mutex> &lock)
+{
+    request->canceled = true;
+    if (request->state == State::RUNNING) {
+        request->state = State::FINISHING;
+        ScheduleProgressLocked(request);
+    } else if (request->state == State::COPYING && request->cancelCopy) {
+        auto cancel = std::move(request->cancelCopy);
+        lock.unlock();
+        cancel();
     }
-    LOG_INFO(UDMF_CLIENT, "Cancel task key=%{public}s", asyncHelperMap_.begin()->first.c_str());
-    asyncHelperMap_.begin()->second->progressQueue.Cancel();
     return E_OK;
 }
 
-Status UdmfAsyncClient::ProgressTask(const std::string &businessUdKey)
+bool UdmfAsyncClient::BindCopyCancel(const RequestPtr &request, UdmfTask cancel)
 {
-    std::shared_ptr<AsyncHelper> asyncHelper;
-    {
-        std::lock_guard<std::mutex> lockMap(mutex_);
-        auto item = asyncHelperMap_.find(businessUdKey);
-        if (item == asyncHelperMap_.end()) {
-            LOG_ERROR(UDMF_CLIENT, "No task in progress, key=%{public}s", businessUdKey.c_str());
-            return E_ERROR;
-        }
-        asyncHelper = item->second;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (request->canceled) {
+        return false;
     }
-    if (asyncHelper == nullptr) {
-        LOG_ERROR(UDMF_CLIENT, "asyncHelper is nullptr");
-        return E_ERROR;
-    }
-    if (asyncHelper->progressIndicator == ProgressIndicator::DEFAULT) {
-        auto status = SetProgressData(businessUdKey);
-        if (status != E_OK) {
-            Clear(businessUdKey);
-            return status;
-        }
-    }
-    auto lastUpdateTime = std::chrono::steady_clock::now();
-    while (asyncHelper->lastProgress >= PROGRESS_INIT && asyncHelper->lastProgress < PROGRESS_ALL_FINISHED) {
-        if (asyncHelper->progressQueue.IsCancel()) {
-            break;
-        }
-        auto pair = asyncHelper->progressQueue.Poll();
-        if (!pair.first) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(READ_PROGRESS_INTERVAL));
-            continue;
-        }
-        auto progressInfo = pair.second;
-        if (progressInfo->progress >= PROGRESS_INIT && progressInfo->progress < asyncHelper->lastProgress) {
-            continue;
-        }
-        if (asyncHelper->progressIndicator == ProgressIndicator::DEFAULT) {
-            auto now = std::chrono::steady_clock::now();
-            auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastUpdateTime).count();
-            if (progressInfo->progress != asyncHelper->lastProgress || elapsedMs > UPDATA_TIMESTAMP_INTERVAL) {
-                UpdateProgressData(asyncHelper->processKey, *progressInfo);
-                lastUpdateTime = now;
+    request->cancelCopy = std::move(cancel);
+    return true;
+}
+
+void UdmfAsyncClient::ScheduleProgressLocked(const RequestPtr &request, bool setup)
+{
+#ifndef IOS_PLATFORM
+    // A single short task drains queued dialog updates without waiting for new ones.
+    if (!request->progressScheduled) {
+        request->progressScheduled = true;
+        ++request->activeTasks;
+        executor_->Execute([this, weak = WeakRequest(request), setup] {
+            if (auto pending = weak.lock()) {
+                ProgressTask(pending, setup);
+                FinishTask(pending);
             }
-        }
-        asyncHelper->lastProgress = progressInfo->progress;
+        });
     }
-    Clear(businessUdKey);
-    return E_OK;
+#endif
 }
 
-Status UdmfAsyncClient::GetDataTask(const QueryOption &query)
+void UdmfAsyncClient::ProgressTask(const RequestPtr &request, bool setup)
 {
-    std::shared_ptr<AsyncHelper> asyncHelper;
-    {
-        std::lock_guard<std::mutex> lockMap(mutex_);
-        auto item = asyncHelperMap_.find(query.key);
-        if (item == asyncHelperMap_.end()) {
-            LOG_ERROR(UDMF_CLIENT, "get data task fail, key=%{public}s", query.key.c_str());
-            return E_ERROR;
-        }
-        asyncHelper = item->second;
+#ifndef IOS_PLATFORM
+    std::string processKey;
+    if (setup && !request->canceled && WriteProgress(processKey, PROGRESS_INIT) != E_OK) {
+        processKey.clear();
     }
-    if (asyncHelper == nullptr) {
-        LOG_ERROR(UDMF_CLIENT, "asyncHelper is nullptr");
-        return E_ERROR;
+    // Check for an empty queue and release the worker under the same lock as producers.
+    std::unique_lock<std::mutex> lock(mutex_);
+    if (!IsCurrentLocked(request)) {
+        return;
     }
-    if (GetDataFromCache(asyncHelper, query) == E_OK) {
-        ProcessUnifiedData(asyncHelper);
-        return E_OK;
+    if (setup) {
+        request->processKey = std::move(processKey);
     }
-    return CheckSync(asyncHelper, query);
+    while (!request->updates.empty() && !request->processKey.empty() && !request->canceled) {
+        auto progress = request->updates.front();
+        request->updates.pop();
+        lock.unlock();
+        WriteProgress(request->processKey, progress);
+        lock.lock();
+    }
+    request->progressScheduled = false;
+#endif
 }
 
-Status UdmfAsyncClient::InvokeHapTask(const std::string &businessUdKey)
+void UdmfAsyncClient::InvokeHapTask(const RequestPtr &request)
 {
-    LOG_INFO(UDMF_CLIENT, "InvokeHap start!");
-    std::shared_ptr<AsyncHelper> asyncHelper;
+    sptr<IRemoteObject> callback = new (std::nothrow) ProgressSignalCallback([weak = WeakRequest(request)] {
+        if (auto pending = weak.lock()) {
+            UdmfAsyncClient::GetInstance().CancelSingle(pending);
+        }
+    });
+    auto obsMgrClient = AAFwk::DataObsMgrClient::GetInstance();
+    if (callback == nullptr || obsMgrClient == nullptr) {
+        LOG_ERROR(UDMF_CLIENT, "Cannot create progress observer");
+        return;
+    }
     std::string processKey;
     {
-        std::lock_guard<std::mutex> lockMap(mutex_);
-        auto item = asyncHelperMap_.find(businessUdKey);
-        if (item == asyncHelperMap_.end()) {
-            LOG_ERROR(UDMF_CLIENT, "invoke hap task fail, key=%{public}s", businessUdKey.c_str());
-            return E_ERROR;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!IsCurrentLocked(request) || request->processKey.empty() || request->canceled ||
+            (request->state != State::RUNNING && request->state != State::COPYING)) {
+            return;
         }
-        asyncHelper = item->second;
-        processKey = asyncHelper != nullptr ? asyncHelper->processKey : std::string();
+        processKey = request->processKey;
     }
-    if (asyncHelper == nullptr) {
-        LOG_ERROR(UDMF_CLIENT, "asyncHelper is nullptr");
-        return E_ERROR;
-    }
-    if (asyncHelper->progressQueue.IsCancel() || asyncHelper->progressQueue.IsClear()) {
-        LOG_INFO(UDMF_CLIENT, "Finished, not invoke hap.");
-        Clear(businessUdKey);
-        return E_OK;
-    }
-    if (processKey.empty()) {
-        LOG_ERROR(UDMF_CLIENT, "Get key failed, not invoke hap.");
-        Clear(businessUdKey);
-        return E_ERROR;
-    }
-    sptr<IRemoteObject> callback = new (std::nothrow) ProgressSignalCallback();
-    if (callback == nullptr) {
-        LOG_ERROR(UDMF_CLIENT, "Create ProgressSignalCallback failed");
-        Clear(businessUdKey);
-        return E_ERROR;
-    }
-    auto obsMgrClient = AAFwk::DataObsMgrClient::GetInstance();
-    if (obsMgrClient == nullptr) {
-        LOG_ERROR(UDMF_CLIENT, "Get DataObsMgrClient failed");
-        Clear(businessUdKey);
-        return E_ERROR;
-    }
-
     auto status = obsMgrClient->NotifyProcessObserver(processKey, callback);
     if (status != AAFwk::SUCCESS) {
         LOG_ERROR(UDMF_CLIENT, "Notify process dialog failed, status=%{public}d", status);
-        Clear(businessUdKey);
-        return E_ERROR;
     }
-    Clear(businessUdKey);
-    return E_OK;
 }
 
-Status UdmfAsyncClient::RegisterAsyncHelper(const GetDataParams &params)
+void UdmfAsyncClient::GetDataTask(const WeakRequest &weak)
 {
-    std::lock_guard<std::mutex> lockMap(mutex_);
-    if (asyncHelperMap_.find(params.query.key) != asyncHelperMap_.end()) {
-        LOG_ERROR(UDMF_CLIENT, "The same task is running, key = %{public}s", params.query.key.c_str());
-        return E_IDEMPOTENT_ERROR;
+    auto request = weak.lock();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (request == nullptr || !IsCurrentLocked(request) || request->state != State::RUNNING) {
+            return;
+        }
+        // Pending retries can be removed. A running read owns the key through its IPC and listener.
+        ++request->activeTasks;
     }
-    auto asyncHelper = std::make_shared<AsyncHelper>();
-    asyncHelper->businessUdKey = params.query.key;
-    asyncHelper->progressListener = params.progressListener;
-    asyncHelper->progressIndicator = params.progressIndicator;
-    asyncHelper->fileConflictOptions = params.fileConflictOptions;
-    asyncHelper->destUri = params.destUri;
-    asyncHelper->acceptableInfo = params.acceptableInfo;
-    asyncHelperMap_.insert_or_assign(params.query.key, std::move(asyncHelper));
-    return E_OK;
+    if (UdmfClient::GetInstance().GetDataFromCache(request->query, *request->data) == E_OK) {
+        ProcessUnifiedData(request);
+    } else if (!request->canceled) {
+        CheckSync(request);
+    }
+    FinishTask(request);
 }
 
-Status UdmfAsyncClient::CheckSync(std::shared_ptr<AsyncHelper> asyncHelper, const QueryOption &query)
+void UdmfAsyncClient::CheckSync(const RequestPtr &request)
 {
 #ifndef IOS_PLATFORM
-    AsyncProcessInfo processInfo = {
-        .businessUdKey = query.key
-    };
+    AsyncProcessInfo processInfo = { .businessUdKey = request->query.key };
     auto serviceClient = UdmfServiceClient::GetInstance();
     if (serviceClient == nullptr) {
         LOG_ERROR(UDMF_CLIENT, "UdmfServiceClient GetInstance failed");
-        return E_IPC;
+        Complete(request);
+        return;
     }
     auto status = serviceClient->ObtainAsynProcess(processInfo);
+    if (request->canceled) {
+        return;
+    }
     if (status != E_OK) {
         LOG_ERROR(UDMF_CLIENT, "Sync error status = %{public}d!", status);
-        ProgressInfo progressInfo = { .progress = PROGRESS_ERROR, .errorCode = static_cast<Status>(status) };
-        CallProgress(asyncHelper, progressInfo, nullptr);
-        return static_cast<Status>(status);
-    }
-    if (processInfo.syncStatus == AsyncTaskStatus::ASYNC_FAILURE) {
+        Complete(request, static_cast<Status>(status));
+    } else if (processInfo.syncStatus == AsyncTaskStatus::ASYNC_FAILURE) {
         LOG_ERROR(UDMF_CLIENT, "Sync failed!");
-        ProgressInfo progressInfo = { .progress = PROGRESS_ERROR, .errorCode = E_SYNC_FAILED };
-        CallProgress(asyncHelper, progressInfo, nullptr);
-        return E_ERROR;
-    }
-    if (processInfo.syncStatus == AsyncTaskStatus::ASYNC_SUCCESS) {
-        ProgressInfo progressInfo = { .progress = PROGRESS_SYNC_FINSHED, .errorCode = E_OK };
-        CallProgress(asyncHelper, progressInfo, nullptr);
-        return GetDataFromDB(asyncHelper, query);
-    }
-    if (asyncHelper->sycnRetryTime > MAX_SYNC_TIMES) {
+        Complete(request, E_SYNC_FAILED);
+    } else if (processInfo.syncStatus == AsyncTaskStatus::ASYNC_SUCCESS) {
+        ReportProgress(request, PROGRESS_SYNC_FINISHED);
+        if (!request->canceled) {
+            GetDataFromDB(request);
+        }
+    } else {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (!IsCurrentLocked(request) || request->state != State::RUNNING) {
+            return;
+        }
+        if (request->retries <= MAX_SYNC_TIMES) {
+            ++request->retries;
+            request->getDataTask = executor_->Schedule(std::chrono::milliseconds(SYNC_INTERVAL),
+                std::bind(&UdmfAsyncClient::GetDataTask, this, WeakRequest(request)));
+            return;
+        }
+        lock.unlock();
         LOG_ERROR(UDMF_CLIENT, "Sync retry timeout!");
-        ProgressInfo progressInfo = { .progress = PROGRESS_ERROR, .errorCode = E_SYNC_FAILED };
-        CallProgress(asyncHelper, progressInfo, nullptr);
-        return E_SYNC_FAILED;
+        Complete(request, E_SYNC_FAILED);
     }
-    (asyncHelper->sycnRetryTime)++;
-    asyncHelper->getDataTask = udmfExecutor.Schedule(std::chrono::milliseconds(SYNC_INTERVAL),
-        std::bind(&UdmfAsyncClient::GetDataTask, this, query));
 #endif
-    return E_OK;
 }
 
-std::shared_ptr<AsyncHelper> UdmfAsyncClient::GetValidAsyncHelper(
-    const std::string &key, const std::weak_ptr<AsyncHelper> &expected)
+UdmfAsyncClient::RequestPtr UdmfAsyncClient::ClaimResult(const std::string &key, const WeakRequest &expected)
 {
-    auto pending = expected.lock();
-    if (pending == nullptr) {
+    auto request = expected.lock();
+    if (request == nullptr || key != request->query.key) {
         return nullptr;
     }
-    auto &client = UdmfAsyncClient::GetInstance();
-    std::lock_guard<std::mutex> lock(client.mutex_);
-    auto it = client.asyncHelperMap_.find(key);
-    if (it == client.asyncHelperMap_.end() || it->second != pending) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!IsCurrentLocked(request) || request->state != State::RUNNING || request->resultClaimed) {
         return nullptr;
     }
-    return pending;
+    request->resultClaimed = true;
+    return request;
 }
 
-void UdmfAsyncClient::HandleDelayDataError(
-    const std::string &key, const std::weak_ptr<AsyncHelper> &expected, int32_t status)
+void UdmfAsyncClient::GetDataFromDB(const RequestPtr &request)
 {
-    auto pending = GetValidAsyncHelper(key, expected);
-    if (pending == nullptr) {
-        return;
-    }
-    ProgressInfo progressInfo = { .progress = PROGRESS_ERROR, .errorCode = static_cast<Status>(status) };
-    GetInstance().CallProgress(pending, progressInfo, nullptr);
-}
-
-void UdmfAsyncClient::HandleDelayData(
-    const std::string &key, const std::weak_ptr<AsyncHelper> &expected, const UnifiedData &unifiedData)
-{
-    auto pending = GetValidAsyncHelper(key, expected);
-    if (pending == nullptr) {
-        return;
-    }
-    *(pending->data) = unifiedData;
-    GetInstance().ProcessUnifiedData(pending);
-}
-
-Status UdmfAsyncClient::GetDataFromDB(std::shared_ptr<AsyncHelper> asyncHelper, const QueryOption &query)
-{
-    auto &data = *(asyncHelper->data);
-    auto delayDataCallback = [expected = std::weak_ptr<AsyncHelper>(asyncHelper)](
-                                 const std::string &key, const UnifiedData &unifiedData) {
-        HandleDelayData(key, expected, unifiedData);
+    // The notifier may run before GetDataIfAvailable returns. Only the winner can write data.
+    WeakRequest weak = request;
+    auto delayDataCallback = [weak](const std::string &key, const UnifiedData &unifiedData) {
+        auto &client = UdmfAsyncClient::GetInstance();
+        if (auto pending = client.ClaimResult(key, weak)) {
+            *pending->data = unifiedData;
+            client.ProcessUnifiedData(pending);
+        }
     };
-    auto delayDataError = [key = query.key, expected = std::weak_ptr<AsyncHelper>(asyncHelper)](
-                              int32_t status) { HandleDelayDataError(key, expected, status); };
-    sptr<IRemoteObject> iUdmfNotifier = new (std::nothrow)
-        DelayDataCallbackClient(delayDataCallback, std::move(delayDataError));
-    if (iUdmfNotifier == nullptr) {
+    auto delayDataError = [key = request->query.key, weak](int32_t status) {
+        auto &client = UdmfAsyncClient::GetInstance();
+        if (auto pending = client.ClaimResult(key, weak)) {
+            client.Complete(pending, static_cast<Status>(status));
+        }
+    };
+    sptr<IRemoteObject> notifier = new (std::nothrow)
+        DelayDataCallbackClient(std::move(delayDataCallback), std::move(delayDataError));
+    if (notifier == nullptr) {
         LOG_ERROR(UDMF_CLIENT, "IUdmfNotifier unavailable");
-        return E_ERROR;
+        Complete(request);
+        return;
     }
-    std::shared_ptr<UnifiedData> dataPtr = std::make_shared<UnifiedData>();
-    auto status = static_cast<Status>(UdmfClient::GetInstance().GetDataIfAvailable(query.key,
-        asyncHelper->acceptableInfo, iUdmfNotifier, dataPtr));
+    auto data = std::make_shared<UnifiedData>();
+    auto status = static_cast<Status>(UdmfClient::GetInstance().GetDataIfAvailable(request->query.key,
+        request->acceptableInfo, notifier, data));
+    if ((status == E_OK && data->IsEmpty()) || !ClaimResult(request->query.key, weak)) {
+        return;
+    }
     if (status != E_OK) {
         LOG_ERROR(UDMF_CLIENT, "GetData error, status = %{public}d", status);
-        ProgressInfo progressInfo = {
-            .progress = PROGRESS_ERROR,
-            .errorCode = status
-        };
-        CallProgress(asyncHelper, progressInfo, nullptr);
-        return status;
+        Complete(request, status);
+        return;
     }
-    if (dataPtr->IsEmpty()) {
-        LOG_INFO(UDMF_CLIENT, "Wait delay data");
-        return E_OK;
-    }
-    data = *dataPtr;
-    return ProcessUnifiedData(asyncHelper);
+    request->data = std::move(data);
+    ProcessUnifiedData(request);
 }
 
-Status UdmfAsyncClient::GetDataFromCache(std::shared_ptr<AsyncHelper> asyncHelper, const QueryOption &query)
+Status UdmfAsyncClient::WriteProgress(std::string &key, int32_t progress)
 {
-    return UdmfClient::GetInstance().GetDataFromCache(query, *(asyncHelper->data));
-}
-
-Status UdmfAsyncClient::SetProgressData(const std::string &businessUdKey)
-{
-    auto serviceClient = UdmfServiceClient::GetInstance();
-    if (serviceClient == nullptr) {
+    auto service = UdmfServiceClient::GetInstance();
+    if (service == nullptr) {
         LOG_ERROR(UDMF_CLIENT, "UdmfServiceClient GetInstance failed");
         return E_IPC;
     }
-    std::string progressKey;
-    CustomOption cusomOption = {
-        .intention = Intention::UD_INTENTION_DATA_HUB
-    };
-    auto obj = std::make_shared<Object>();
-    auto progressRecord = std::make_shared<PlainText>(UDType::PLAIN_TEXT, obj);
-    progressRecord->SetContent(std::to_string(PROGRESS_INIT));
-    progressRecord->SetAbstract(std::to_string(GetCurrentTimeMillis()));
-    UnifiedData progressData;
-    progressData.AddRecord(progressRecord);
-    Summary summary;
-    UnifiedDataHelper::GetSummary(progressData, summary);
-    auto status = serviceClient->SetData(cusomOption, progressData, summary, progressKey);
-    if (status != E_OK) {
-        LOG_ERROR(UDMF_CLIENT, "Set progress data error, status = %{public}d", status);
-        return static_cast<Status>(status);
-    }
-    std::lock_guard<std::mutex> lockMap(mutex_);
-    auto item = asyncHelperMap_.find(businessUdKey);
-    if (item == asyncHelperMap_.end()) {
-        LOG_ERROR(UDMF_CLIENT, "No task exist, businessUdKey=%{public}s", businessUdKey.c_str());
-        return E_ERROR;
-    }
-    auto asyncHelper = item->second;
-    if (asyncHelper == nullptr) {
-        LOG_ERROR(UDMF_CLIENT, "asyncHelper is nullptr");
-        return E_ERROR;
-    }
-    asyncHelper->processKey = progressKey;
-    return E_OK;
-}
-
-Status UdmfAsyncClient::UpdateProgressData(const std::string &progressUdKey, const ProgressInfo &progressInfo)
-{
-    auto serviceClient = UdmfServiceClient::GetInstance();
-    if (serviceClient == nullptr) {
-        LOG_ERROR(UDMF_CLIENT, "UdmfServiceClient GetInstance failed");
-        return E_IPC;
-    }
-    QueryOption queryOption = {
-        .key = progressUdKey,
-        .intention = Intention::UD_INTENTION_DATA_HUB
-    };
-    auto obj = std::make_shared<Object>();
-    auto progressRecord = std::make_shared<PlainText>(UDType::PLAIN_TEXT, obj);
-    if (progressInfo.progress < PROGRESS_INIT) {
-        progressRecord->SetContent(std::to_string(PROGRESS_ALL_FINISHED));
+    auto record = std::make_shared<PlainText>(UDType::PLAIN_TEXT, std::make_shared<Object>());
+    record->SetContent(std::to_string(progress < PROGRESS_INIT ? PROGRESS_ALL_FINISHED : progress));
+    auto now = std::chrono::system_clock::now().time_since_epoch();
+    record->SetAbstract(std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(now).count()));
+    UnifiedData data;
+    data.AddRecord(record);
+    int32_t status;
+    if (progress == PROGRESS_INIT) {
+        CustomOption option = { .intention = Intention::UD_INTENTION_DATA_HUB };
+        Summary summary;
+        UnifiedDataHelper::GetSummary(data, summary);
+        status = service->SetData(option, data, summary, key);
     } else {
-        progressRecord->SetContent(std::to_string(progressInfo.progress));
+        QueryOption query = { .key = key, .intention = Intention::UD_INTENTION_DATA_HUB };
+        status = service->UpdateData(query, data);
     }
-    progressRecord->SetAbstract(std::to_string(GetCurrentTimeMillis()));
-    UnifiedData progressData;
-    progressData.AddRecord(progressRecord);
-    auto status = serviceClient->UpdateData(queryOption, progressData);
     if (status != E_OK) {
-        LOG_ERROR(UDMF_CLIENT, "Update progress data error, status = %{public}d", status);
-        return static_cast<Status>(status);
+        LOG_ERROR(UDMF_CLIENT, "Write progress data failed, status = %{public}d", status);
     }
-    return E_OK;
+    return static_cast<Status>(status);
 }
 
-Status UdmfAsyncClient::CopyFile(std::shared_ptr<AsyncHelper> asyncHelper)
+void UdmfAsyncClient::ReportProgress(const RequestPtr &request, int32_t progress)
 {
-    auto status = E_OK;
-    if (asyncHelper->destUri.empty()) {
-        LOG_INFO(UDMF_CLIENT, "No dest path, no copy.");
-    } else {
-        status = UdmfCopyFile::GetInstance().Copy(asyncHelper);
+    if (request->canceled) {
+        return;
     }
-    ProgressInfo progressInfo = {
-        .progress = PROGRESS_ALL_FINISHED,
-        .errorCode = status
-    };
-    CallProgress(asyncHelper, progressInfo, asyncHelper->data);
-    return E_OK;
+    CallProgress(request, { .progress = progress, .errorCode = E_OK }, nullptr);
+    if (request->progressIndicator != ProgressIndicator::DEFAULT) {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!IsCurrentLocked(request) || request->canceled ||
+        (request->processKey.empty() && !request->progressScheduled)) {
+        return;
+    }
+    auto now = std::chrono::steady_clock::now();
+    if (progress < request->lastProgress || (progress == request->lastProgress &&
+        now - request->lastUpdate <= std::chrono::milliseconds(UPDATE_TIMESTAMP_INTERVAL))) {
+        return;
+    }
+    request->lastProgress = progress;
+    request->lastUpdate = now;
+    request->updates.push(progress);
+    ScheduleProgressLocked(request);
 }
 
-void UdmfAsyncClient::CallProgress(std::shared_ptr<AsyncHelper> asyncHelper, ProgressInfo &progressInfo,
-    std::shared_ptr<UnifiedData> data)
+void UdmfAsyncClient::CallProgress(const RequestPtr &request, ProgressInfo progressInfo,
+    const std::shared_ptr<UnifiedData> &data)
 {
     if (progressInfo.errorCode == E_OK) {
-        if (progressInfo.progress == PROGRESS_ALL_FINISHED) {
-            progressInfo.progressStatus = ListenerStatus::FINISHED;
-        } else {
-            progressInfo.progressStatus = ListenerStatus::PROCESSING;
-        }
+        progressInfo.progressStatus = progressInfo.progress == PROGRESS_ALL_FINISHED ?
+            ListenerStatus::FINISHED : ListenerStatus::PROCESSING;
     } else {
         auto it = STATUS_MAP.find(progressInfo.errorCode);
-        if (it == STATUS_MAP.end()) {
-            progressInfo.progressStatus = ListenerStatus::INNER_ERROR;
-        } else {
-            progressInfo.progressStatus = it->second;
-        }
+        progressInfo.progressStatus = it == STATUS_MAP.end() ? ListenerStatus::INNER_ERROR : it->second;
     }
-
-    asyncHelper->progressListener(progressInfo, data);
-    asyncHelper->progressQueue.PushBack(progressInfo);
+    request->progressListener(progressInfo, data);
 }
 
-Status UdmfAsyncClient::Clear(const std::string &businessUdKey)
+void UdmfAsyncClient::ProcessUnifiedData(const RequestPtr &request)
+{
+    if (!request->data->HasFileType() && !request->data->HasUriInfo()) {
+        Complete(request, E_OK, request->data);
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!IsCurrentLocked(request) || request->state != State::RUNNING) {
+            return;
+        }
+        request->state = State::COPYING;
+    }
+    ReportProgress(request, PROGRESS_GET_DATA_FINISHED);
+    Status status = E_OK;
+    if (!request->destUri.empty()) {
+        status = UdmfCopyFile::GetInstance().Copy(request);
+    }
+    Complete(request, status, request->data);
+}
+
+void UdmfAsyncClient::Complete(const RequestPtr &request, std::optional<Status> status,
+    std::shared_ptr<UnifiedData> data)
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!IsCurrentLocked(request) || (request->state != State::RUNNING && request->state != State::COPYING)) {
+            return;
+        }
+        request->state = State::NOTIFYING;
+    }
+    // File-copy failures carry the processed payload and 100% progress, as before.
+    int32_t progress = data == nullptr ? PROGRESS_ERROR : PROGRESS_ALL_FINISHED;
+    ProgressInfo info = { .progress = progress, .errorCode = status.value_or(E_ERROR) };
+    if (status) {
+        CallProgress(request, info, data);
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!IsCurrentLocked(request)) {
+        return;
+    }
+    request->state = State::FINISHING;
+    if (request->progressIndicator == ProgressIndicator::DEFAULT) {
+        request->updates.push(progress);
+    }
+    ScheduleProgressLocked(request);
+}
+
+void UdmfAsyncClient::FinishTask(const RequestPtr &request)
 {
 #ifndef IOS_PLATFORM
-    std::lock_guard<std::mutex> lockMap(mutex_);
-    auto item = asyncHelperMap_.find(businessUdKey);
-    if (item == asyncHelperMap_.end()) {
-        LOG_ERROR(UDMF_CLIENT, "No task can Clear, key=%{public}s", businessUdKey.c_str());
-        return E_ERROR;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!IsCurrentLocked(request)) {
+            return;
+        }
+        --request->activeTasks;
+        if (request->activeTasks != 0 || request->state != State::FINISHING) {
+            return;
+        }
+        request->state = State::CLEARING;
+        if (request->getDataTask != ExecutorPool::INVALID_TASK_ID) {
+            executor_->Remove(request->getDataTask);
+        }
     }
-    auto asyncHelper = item->second;
-    if (asyncHelper == nullptr) {
-        LOG_ERROR(UDMF_CLIENT, "asyncHelper is nullptr");
-        return E_ERROR;
+    auto serviceClient = UdmfServiceClient::GetInstance();
+    if (serviceClient != nullptr) {
+        serviceClient->ClearAsynProcessByKey(request->query.key);
     }
-    if (!asyncHelper->progressQueue.Clear()) {
-        return E_OK;
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = requests_.find(request->query.key);
+    if (it == requests_.end()) {
+        return;
     }
-    if (asyncHelper->invokeHapTask != ExecutorPool::INVALID_TASK_ID) {
-        udmfExecutor.Remove(asyncHelper->invokeHapTask);
+    if (it->second == request) {
+        requests_.erase(it);
+    } else if (it->second->state == State::QUEUED) {
+        StartLocked(it->second);
     }
-    udmfExecutor.Remove(asyncHelper->getDataTask);
-    udmfExecutor.Remove(asyncHelper->progressTask);
-    asyncHelperMap_.erase(businessUdKey);
-    UdmfServiceClient::GetInstance()->ClearAsynProcessByKey(businessUdKey);
-    LOG_INFO(UDMF_CLIENT, "Clear task success, key = %{public}s", businessUdKey.c_str());
 #endif
-    return E_OK;
-}
-
-Status UdmfAsyncClient::ProcessUnifiedData(std::shared_ptr<AsyncHelper> asyncHelper)
-{
-    if (!asyncHelper->data->HasFileType() && !asyncHelper->data->HasUriInfo()) {
-        ProgressInfo progressInfo = {
-            .progress = PROGRESS_ALL_FINISHED,
-            .errorCode = E_OK
-        };
-        CallProgress(asyncHelper, progressInfo, asyncHelper->data);
-        return E_OK;
-    }
-    ProgressInfo progressInfo = {
-        .progress = PROGRESS_GET_DATA_FINISHED,
-        .errorCode = E_OK
-    };
-    CallProgress(asyncHelper, progressInfo, nullptr);
-    return CopyFile(asyncHelper);
-}
-
-bool UdmfAsyncClient::IsParamValid(const GetDataParams &params)
-{
-    auto query = params.query;
-    if (query.key.empty() || query.intention != Intention::UD_INTENTION_DRAG) {
-        LOG_ERROR(UDMF_CLIENT, "Params query invalid. query.key=%{public}s, intention=%{public}d", query.key.c_str(),
-            query.intention);
-        return false;
-    }
-    if (params.progressListener == nullptr) {
-        LOG_ERROR(UDMF_CLIENT, "Params progressListener not null.");
-        return false;
-    }
-    return true;
 }
 
 void UdmfAsyncClient::PushTaskToExecutor(UdmfTask task)
 {
-    udmfExecutor.Execute(std::move(task));
+#ifndef IOS_PLATFORM
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (executor_ != nullptr) {
+        executor_->Execute(std::move(task));
+    }
+#endif
 }
 
-uint64_t UdmfAsyncClient::GetCurrentTimeMillis()
-{
-    struct timeval tv = { 0, 0 };
-    gettimeofday(&tv, nullptr);
-    return (static_cast<uint64_t>(tv.tv_sec) * SEC_TO_MILLISEC +
-        static_cast<uint64_t>(tv.tv_usec) / MICROSEC_TO_MILLISEC);
-}
 } // namespace OHOS::UDMF
