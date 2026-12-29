@@ -55,10 +55,14 @@ bool GetDataParamsTaihe::Convert2NativeValue(ani_env *env, ani_object in,
 
 bool GetDataParamsTaihe::SetProgressIndicator(ani_env *env, ani_object in, GetDataParams &getDataParams)
 {
-    ani_ref progressIndicator;
+    ani_ref progressIndicator {};
     auto status = env->Object_GetPropertyByName_Ref(in, "progressIndicator", &progressIndicator);
     if (status != ANI_OK) {
         LOG_ERROR(UDMF_ANI, "Object_GetPropertyByName_Ref failed.");
+        return false;
+    }
+    if (!progressIndicator || IsNullOrUndefined(env, static_cast<ani_object>(progressIndicator))) {
+        LOG_ERROR(UDMF_ANI, "progressIndicator is null or undefined.");
         return false;
     }
     ani_int progressIndicatorValue;
@@ -148,32 +152,39 @@ bool GetDataParamsTaihe::SetAcceptableInfo(ani_env *env, ani_object in, GetDataP
 bool GetDataParamsTaihe::SetProgressListener(ani_env *env, GetDataParams &getDataParams,
     ani_fn_object callback, const std::string &key)
 {
-    SaveCallback(env, getDataParams, callback, key);
     ani_vm *vm = nullptr;
     auto status = env->GetVM(&vm);
-    if (status != ANI_OK || vm == nullptr) {
-        LOG_ERROR(UDMF_ANI, "Get vm failed.");
+    if (status != ANI_OK || vm == nullptr ||
+        !SaveCallback(env, callback, key, anifns)) {
+        LOG_ERROR(UDMF_ANI, "Get vm failed or Failed to register callback.");
+        vm = nullptr;
     }
     getDataParams.progressListener = [key, vm](ProgressInfo progressInfo, std::shared_ptr<UnifiedData> data) {
+        if (vm == nullptr) {
+            LOG_ERROR(UDMF_ANI, "vm is null.");
+            return;
+        }
         bool listenerExist = anifns.ComputeIfPresent(key, [&](const std::string &key, ani_fn_object &anifn) {
             ani_env *workerEnv = nullptr;
             ani_options aniArgs {0, nullptr};
-            if (vm == nullptr) {
-                LOG_ERROR(UDMF_ANI, "vm is null.");
-                return false;
-            }
             auto status = vm->AttachCurrentThread(&aniArgs, ANI_VERSION_1, &workerEnv);
-            if (status != ANI_OK) {
+            if (status != ANI_OK || workerEnv == nullptr) {
                 LOG_ERROR(UDMF_ANI, "AttachCurrentThread failed, status=%{public}d", status);
-                return false;
+                // Keep the global reference for retry or replacement.
+                return true;
             }
             ani_object aniData = AniConverter::WrapUnifiedData(workerEnv, data);
             ani_object aniProgress = AniConverter::WrapProgressInfo(workerEnv, progressInfo);
-            std::vector<ani_ref> listenerArgs({aniProgress, aniData});
-            ani_ref result;
-            status = workerEnv->FunctionalObject_Call(anifn, listenerArgs.size(), listenerArgs.data(), &result);
+            if (aniProgress && aniData) {
+                std::vector<ani_ref> listenerArgs({aniProgress, aniData});
+                ani_ref result;
+                status = workerEnv->FunctionalObject_Call(anifn, listenerArgs.size(), listenerArgs.data(), &result);
+            } else {
+                LOG_ERROR(UDMF_ANI, "Failed to wrap progress notification.");
+            }
             if (status != ANI_OK) {
                 LOG_ERROR(UDMF_ANI, "FunctionalObject_Call failed, status=%{public}d", status);
+                workerEnv->GlobalReference_Delete(anifn);
                 vm->DetachCurrentThread();
                 return false;
             }
@@ -193,23 +204,5 @@ bool GetDataParamsTaihe::SetProgressListener(ani_env *env, GetDataParams &getDat
     return true;
 }
 
-void GetDataParamsTaihe::SaveCallback(ani_env *env, GetDataParams &getDataParams,
-    ani_fn_object callback, const std::string &key)
-{
-    anifns.Compute(key, [&](const std::string &key, ani_fn_object &anifn) {
-        if (anifn != nullptr) {
-            LOG_WARN(UDMF_ANI, "Listener has existed!");
-            env->GlobalReference_Delete(anifn);
-            anifn = nullptr;
-        }
-        ani_ref anifnTemp;
-        if (ANI_OK != env->GlobalReference_Create(callback, &anifnTemp)) {
-            LOG_ERROR(UDMF_ANI, "GlobalReference_Create failed.");
-            return false;
-        }
-        anifn = std::move(static_cast<ani_fn_object>(anifnTemp));
-        return true;
-    });
-}
 } // namespace UDMF
 } // namespace OHOS

@@ -93,8 +93,7 @@ std::shared_ptr<UnifiedRecord> UnifiedRecordTaihe::GenerateNativeRecord(const ::
     }
     auto constructor = constructors.find(utdType);
     if (constructor == constructors.end()) {
-        this->value_ = std::make_shared<UnifiedRecord>(utdType, valueType);
-        return this->value_;
+        return std::make_shared<UnifiedRecord>(utdType, valueType);
     }
     auto uRecord = constructor->second(utdType, valueType);
     if (utdType == FILE && virtualEntry != 0 &&
@@ -118,11 +117,19 @@ UnifiedRecordTaihe::UnifiedRecordTaihe(const ::taihe::string_view &type,
 
 ::taihe::string UnifiedRecordTaihe::GetType()
 {
+    if (!this->value_) {
+        taihe::set_business_error(PARAMETERSERROR, "invalid object!");
+        return ::taihe::string("");
+    }
     return ::taihe::string(UtdUtils::GetUtdIdFromUtdEnum(this->value_->GetType()));
 }
 
 ::taiheChannel::ValueType UnifiedRecordTaihe::GetValue()
 {
+    if (!this->value_) {
+        taihe::set_business_error(PARAMETERSERROR, "invalid object!");
+        return ::taiheChannel::ValueType::make_nullType();
+    }
     return ConvertValueType(this->value_->GetValue());
 }
 
@@ -156,15 +163,14 @@ void UnifiedRecordTaihe::AddEntry(::taihe::string_view type, ::taiheChannel::Val
         taihe::set_business_error(PARAMETERSERROR, "invalid object!");
         return;
     }
-    ValueType valueType = ConvertValueType(::taihe::get_env(), type, value);
-
     if (this->value_->GetType() == UD_BUTT) {
-        this->value_ = GenerateNativeRecord(type, value);
-        if (!this->value_) {
-            taihe::set_business_error(PARAMETERSERROR, "Parameter error: unsupported type");
+        auto record = GenerateNativeRecord(type, value);
+        if (!record) {
             return;
         }
+        this->value_ = std::move(record);
     } else {
+        ValueType valueType = ConvertValueType(::taihe::get_env(), type, value);
         this->value_->AddEntry(std::string(type), std::move(valueType));
     }
     return;

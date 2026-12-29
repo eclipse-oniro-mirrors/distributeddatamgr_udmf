@@ -18,6 +18,7 @@
 
 #include "ani.h"
 #include "async_task_params.h"
+#include "concurrent_map.h"
 #include "logger.h"
 #include "unified_data.h"
 
@@ -38,6 +39,8 @@ enum ObjectType : int32_t {
     OBJ_OBJECT,
     OBJ_BUTT,
 };
+bool SaveCallback(ani_env *env, ani_fn_object callback, const std::string &key,
+    ConcurrentMap<std::string, ani_fn_object> &callbacks);
 ani_ref WrapMapParams(ani_env *env, const std::map<std::string, int64_t> &mapParams);
 ani_status SetInt(ani_env *env, int32_t value, ani_object &intObj);
 ani_status SetLong(ani_env *env, int64_t value, ani_object &longObj);

@@ -79,13 +79,18 @@ bool DataLoadParamsTaihe::SetDataLoadInfo(ani_env *env, ani_object in, DataLoadP
 bool DataLoadParamsTaihe::SetLoadHandler(
     ani_env *env, DataLoadParams &dataLoadParams, ani_fn_object callback, bool isAsync)
 {
-    SaveCallback(env, dataLoadParams, callback);
     ani_vm *vm = nullptr;
     auto status = env->GetVM(&vm);
-    if (status != ANI_OK || vm == nullptr) {
-        LOG_ERROR(UDMF_ANI, "Get vm failed.");
+    if (status != ANI_OK || vm == nullptr ||
+        !SaveCallback(env, callback, dataLoadParams.dataLoadInfo.sequenceKey, anifns)) {
+        LOG_ERROR(UDMF_ANI, "Failed to register callback.");
+        vm = nullptr;
     }
     dataLoadParams.loadHandler = [vm, isAsync](std::string udKey, DataLoadInfo acceptableInfo) {
+        if (vm == nullptr) {
+            LOG_ERROR(UDMF_ANI, "vm is null.");
+            return;
+        }
         LOG_INFO(UDMF_ANI, "Load handler Start.");
         auto seqKey = UTILS::GetSequenceKey(udKey);
         if (seqKey.empty()) {
@@ -95,14 +100,11 @@ bool DataLoadParamsTaihe::SetLoadHandler(
         bool anifnExist = anifns.ComputeIfPresent(seqKey, [&](const std::string &key, ani_fn_object &anifn) {
             ani_env *workerEnv = nullptr;
             ani_options aniArgs {0, nullptr};
-            if (vm == nullptr) {
-                LOG_ERROR(UDMF_ANI, "vm is null.");
-                return false;
-            }
             auto status = vm->AttachCurrentThread(&aniArgs, ANI_VERSION_1, &workerEnv);
-            if (status != ANI_OK) {
+            if (status != ANI_OK || workerEnv == nullptr) {
                 LOG_ERROR(UDMF_ANI, "AttachCurrentThread failed, status=%{public}d", status);
-                return false;
+                // Keep the global reference for retry or replacement.
+                return true;
             }
             ani_ref result;
             status = CallHandler(workerEnv, anifn, acceptableInfo, isAsync, result);
@@ -121,24 +123,6 @@ bool DataLoadParamsTaihe::SetLoadHandler(
         }
     };
     return true;
-}
-
-void DataLoadParamsTaihe::SaveCallback(ani_env *env, DataLoadParams &dataLoadParams, ani_fn_object callback)
-{
-    anifns.Compute(dataLoadParams.dataLoadInfo.sequenceKey, [&](const std::string &key, ani_fn_object &anifn) {
-        if (anifn != nullptr) {
-            LOG_WARN(UDMF_ANI, "Listener has existed!");
-            env->GlobalReference_Delete(anifn);
-            anifn = nullptr;
-        }
-        ani_ref anifnTemp;
-        if (ANI_OK != env->GlobalReference_Create(callback, &anifnTemp)) {
-            LOG_ERROR(UDMF_ANI, "GlobalReference_Create failed.");
-            return false;
-        }
-        anifn = std::move(static_cast<ani_fn_object>(anifnTemp));
-        return true;
-    });
 }
 
 int32_t DataLoadParamsTaihe::HandleUnifiedData(ani_env *env, std::string udKey, ani_object aniData)

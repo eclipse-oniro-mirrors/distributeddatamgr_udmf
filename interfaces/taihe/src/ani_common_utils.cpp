@@ -40,6 +40,29 @@ constexpr const char* CLASSNAME_DATA_LOAD_INFO = "@ohos.data.unifiedDataChannel.
 constexpr const int MAX_COLLECTION_SIZE = 10 * 1024;
 constexpr const int MAX_DATA_BYTES = 100 * 1024 * 1024;
 
+bool SaveCallback(ani_env *env, ani_fn_object callback, const std::string &key,
+    ConcurrentMap<std::string, ani_fn_object> &callbacks)
+{
+    ani_ref ref {};
+    if (!callback || IsNullOrUndefined(env, static_cast<ani_object>(callback)) ||
+        env->GlobalReference_Create(callback, &ref) != ANI_OK || !ref) {
+        LOG_ERROR(UDMF_ANI, "Invalid callback or failed to create global reference.");
+        return false;
+    }
+    if (!callbacks.Compute(key, [&](const std::string &, ani_fn_object &current) {
+        if (current) {
+            LOG_WARN(UDMF_ANI, "Listener has existed!");
+            env->GlobalReference_Delete(current);
+        }
+        current = static_cast<ani_fn_object>(ref);
+        return true;
+    })) {
+        env->GlobalReference_Delete(ref);
+        return false;
+    }
+    return true;
+}
+
 ani_ref WrapMapParams(ani_env *env, const std::map<std::string, int64_t> &mapParams)
 {
     ani_status status = ANI_ERROR;
@@ -254,10 +277,16 @@ ani_status SetSet(ani_env *env, std::set<std::string> &in, ani_object &out)
         LOG_ERROR(UDMF_ANI, "Class_FindMethod failed, status : %{public}d", status);
         return status;
     }
-    ani_array typesArray;
-    ani_ref initValue = {};
-    env->GetUndefined(&initValue);
-    env->Array_New(in.size(), initValue, &typesArray);
+    ani_array typesArray {};
+    ani_ref initValue {};
+    status = env->GetUndefined(&initValue);
+    if (status != ANI_OK) {
+        return status;
+    }
+    status = env->Array_New(in.size(), initValue, &typesArray);
+    if (status != ANI_OK) {
+        return status;
+    }
     ani_size index = 0;
     for (const auto &type : in) {
         ani_object aniType;
@@ -266,7 +295,10 @@ ani_status SetSet(ani_env *env, std::set<std::string> &in, ani_object &out)
             LOG_ERROR(UDMF_ANI, "SetString fail %{public}d", status);
             return status;
         }
-        env->Array_Set(typesArray, index, aniType);
+        status = env->Array_Set(typesArray, index, aniType);
+        if (status != ANI_OK) {
+            return status;
+        }
         index++;
     }
     if ((status = env->Object_New(setCls, setCtor, &out, typesArray)) != ANI_OK) {
@@ -325,7 +357,7 @@ ani_status SetArrayBuffer(ani_env *env, std::vector<uint8_t> value, ani_arraybuf
     auto status = env->CreateArrayBuffer(valueLen, &buffer, &arrayBufferObj);
     if (status != ANI_OK || buffer == nullptr) {
         LOG_ERROR(UDMF_ANI, "CreateArrayBuffer failed, status:%{public}d", status);
-        return status;
+        return status == ANI_OK ? ANI_ERROR : status;
     }
     std::copy(value.begin(), value.end(), reinterpret_cast<uint8_t*>(buffer));
     return ANI_OK;
@@ -397,7 +429,10 @@ std::vector<std::string> GetObjectKeys(ani_env *env, ani_object obj)
 {
     std::vector<std::string> keys;
     ani_class cls {};
-    env->FindClass(CLASSNAME_OBJECT, &cls);
+    if (env->FindClass(CLASSNAME_OBJECT, &cls) != ANI_OK) {
+        LOG_ERROR(UDMF_ANI, "FindClass failed.");
+        return keys;
+    }
     ani_ref result;
     auto status = env->Class_CallStaticMethodByName_Ref(
         cls, "keys", "C{std.core.Object}:C{std.core.Array}", &result, obj);
@@ -510,7 +545,12 @@ ani_status GetArrayBuffer(ani_env *env, ani_object in, std::vector<uint8_t> &out
         LOG_ERROR(UDMF_ANI, "GetArrayBuffer fail, status:%{public}d", status);
         return status;
     }
-    if (dataLen > 0) {
+    if (dataLen > MAX_DATA_BYTES || (dataLen > 0 && data == nullptr)) {
+        return ANI_OUT_OF_RANGE;
+    }
+    if (dataLen == 0) {
+        out.clear();
+    } else {
         out = std::vector<uint8_t>(reinterpret_cast<uint8_t *>(data), reinterpret_cast<uint8_t *>(data) + dataLen);
     }
     return ANI_OK;
@@ -542,6 +582,9 @@ ani_status GetUint8Array(ani_env *env, ani_object in, std::vector<uint8_t> &out)
     if (status != ANI_OK) {
         LOG_ERROR(UDMF_ANI, "ArrayBuffer_GetInfo fail, status:%{public}d", status);
         return status;
+    }
+    if (len > MAX_DATA_BYTES || (len > 0 && data == nullptr)) {
+        return ANI_OUT_OF_RANGE;
     }
     if (len < 0 || byteOffSet < 0 || static_cast<ani_size>(byteOffSet) > dataLen ||
         static_cast<ani_size>(len) > dataLen - static_cast<ani_size>(byteOffSet)) {
@@ -578,12 +621,12 @@ ani_status GetMap(ani_env *env, ani_object in, std::shared_ptr<Object> &out, int
         status = env->Object_CallMethodByName_Ref(static_cast<ani_object>(keys), "next", nullptr, &next);
         if (status != ANI_OK) {
             LOG_ERROR(UDMF_ANI, "Failed to get next key, status %{public}d", status);
-            break;
+            return status;
         }
         status = env->Object_GetFieldByName_Boolean(static_cast<ani_object>(next), "done", &done);
         if (status != ANI_OK) {
             LOG_ERROR(UDMF_ANI, "Failed to check iterator done, status %{public}d", status);
-            break;
+            return status;
         }
         if (done) {
             break;

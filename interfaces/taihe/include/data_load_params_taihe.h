@@ -34,7 +34,6 @@ public:
 
 private:
     static bool SetDataLoadInfo(ani_env *env, ani_object in, DataLoadParams &dataLoadParams);
-    static void SaveCallback(ani_env *env, DataLoadParams &dataLoadParam, ani_fn_object callback);
     static bool SetLoadHandler(ani_env *env, DataLoadParams &dataLoadParam, ani_fn_object callback, bool isAsync);
     static int32_t HandleUnifiedData(ani_env *env, std::string udKey, ani_object data);
     static ani_status CallHandler(ani_env *env,
