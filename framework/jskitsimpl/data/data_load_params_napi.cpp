@@ -49,22 +49,29 @@ bool DataLoadParamsNapi::Convert2NativeValue(napi_env env, napi_value in, DataLo
         return false;
     }
     dataLoadParams.dataLoadInfo.sequenceKey = UTILS::GenerateId();
+    bool created = false;
     tsfns_.Compute(dataLoadParams.dataLoadInfo.sequenceKey, [&](const std::string &k, napi_threadsafe_function &tsfn) {
         if (tsfn != nullptr) {
             LOG_WARN(UDMF_KITS_NAPI, "Listener has existed!");
             napi_release_threadsafe_function(tsfn, napi_tsfn_release);
             tsfn = nullptr;
         }
-        napi_value workName;
-        napi_create_string_utf8(env, "threadsafe_function", NAPI_AUTO_LENGTH, &workName);
+        napi_value workName = nullptr;
+        if (napi_create_string_utf8(env, "threadsafe_function", NAPI_AUTO_LENGTH, &workName) != napi_ok) {
+            return false;
+        }
         auto status = napi_create_threadsafe_function(env, loadHandler, nullptr, workName, 0, 1, nullptr,
             nullptr, nullptr, CallDataLoadHandler, &tsfn);
         if (status != napi_ok) {
             LOG_ERROR(UDMF_KITS_NAPI, "napi_create_threadsafe_function failed, status=%{public}d", status);
             return false;
         }
+        created = true;
         return true;
     });
+    if (!created) {
+        return false;
+    }
     AssignDataLoadParams(dataLoadParams);
     return true;
 }
@@ -198,6 +205,9 @@ int32_t DataLoadParamsNapi::HandleUnifiedData(napi_env env, std::string udKey, n
         return E_INVALID_PARAMETERS;
     }
     UnifiedDataNapi *unifiedDataNapi = nullptr;
+    if (!HasNapiType(env, data, UNIFIED_DATA_TAG)) {
+        return E_INVALID_PARAMETERS;
+    }
     auto status = napi_unwrap(env, data, reinterpret_cast<void **>(&unifiedDataNapi));
     if (status != napi_ok || unifiedDataNapi == nullptr) {
         LOG_ERROR(UDMF_KITS_NAPI, "napi_unwrap data failed, status=%{public}d", status);

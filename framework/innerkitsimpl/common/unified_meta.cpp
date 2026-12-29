@@ -15,6 +15,8 @@
 
 #define LOG_TAG "UnifiedMeta"
 #include "unified_meta.h"
+#include "recursive_guard.h"
+#include "unified_data.h"
 
 #include "logger.h"
 #include "unified_key.h"
@@ -849,8 +851,15 @@ int64_t ObjectUtils::GetObjectValueSize(const std::shared_ptr<Object> object, bo
     if (object == nullptr) {
         return 0;
     }
+    RecursiveGuard guard;
+    if (!guard.IsValid()) {
+        return UnifiedData::MAX_DATA_SIZE + 1;
+    }
     int64_t size = 0;
-    for (auto [key, value] : object->value_) {
+    for (const auto &[key, value] : object->value_) {
+        if (size > UnifiedData::MAX_DATA_SIZE) {
+            return size;
+        }
         if (std::find(NOT_NEED_COUNT_VALUE_LIST.begin(), NOT_NEED_COUNT_VALUE_LIST.end(), key)
             != NOT_NEED_COUNT_VALUE_LIST.end()) {
             continue;
@@ -878,8 +887,15 @@ int64_t ObjectUtils::GetAllObjectSize(const std::shared_ptr<Object> object)
     if (object == nullptr) {
         return 0;
     }
+    RecursiveGuard guard;
+    if (!guard.IsValid()) {
+        return UnifiedData::MAX_DATA_SIZE + 1;
+    }
     int64_t size = 0;
-    for (auto [key, value] : object->value_) {
+    for (const auto &[key, value] : object->value_) {
+        if (size > UnifiedData::MAX_DATA_SIZE) {
+            return size;
+        }
         size += static_cast<int64_t>(key.size()) + GetValueSize(value, false);
     }
     return size;
@@ -890,7 +906,8 @@ void ObjectUtils::ProcessFileUriType(UDType &utdType, ValueType &value)
 {
     auto fileUri = std::get<std::shared_ptr<Object>>(value);
     std::string uniformDataType;
-    if (!fileUri->GetValue(UNIFORM_DATA_TYPE, uniformDataType) || uniformDataType != GENERAL_FILE_URI) {
+    if (fileUri == nullptr || !fileUri->GetValue(UNIFORM_DATA_TYPE, uniformDataType) ||
+        uniformDataType != GENERAL_FILE_URI) {
         LOG_INFO(UDMF_FRAMEWORK, "Attribute uniformDataType not equals to 'general.file-uri'!");
         return;
     }

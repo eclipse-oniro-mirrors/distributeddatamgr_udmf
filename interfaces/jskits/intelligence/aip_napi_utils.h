@@ -60,6 +60,9 @@ public:
         EmbeddingContexts &contexts, void (*cleanup)(void *));
     static std::shared_ptr<IAipCoreManager> GetManager(napi_env env, const EmbeddingContexts &contexts);
     static void CompleteGetModel(napi_env env, napi_deferred deferred, int32_t ret, const EmbeddingContexts &contexts);
+    static void CompleteArray(napi_env env, napi_deferred deferred, const std::vector<float> &values);
+    static void CompleteArray(napi_env env, napi_deferred deferred, const std::vector<std::string> &values);
+    static void CompleteArray(napi_env env, napi_deferred deferred, const std::vector<std::vector<float>> &values);
     static bool InitEmbedding(napi_env env, napi_value constructor, EmbeddingContexts &contexts,
         void (*cleanup)(void *));
     static void CleanupEmbedding(void *data, EmbeddingContexts &contexts);
@@ -237,10 +240,15 @@ napi_status AipNapiUtils::Convert2JSValue(napi_env env, const std::vector<T> &va
         return status;
     }
     for (size_t i = 0; i < value.size(); ++i) {
-        napi_value jsValue;
-        napi_create_object(env, &jsValue);
-        Convert2JSValue(env, value[i], jsValue);
-        napi_set_element(env, out, i, jsValue);
+        napi_value jsValue = nullptr;
+        status = Convert2JSValue(env, value[i], jsValue);
+        if (status != napi_ok) {
+            return status;
+        }
+        status = napi_set_element(env, out, i, jsValue);
+        if (status != napi_ok) {
+            return status;
+        }
     }
     return napi_ok;
 }
@@ -256,8 +264,7 @@ napi_status AipNapiUtils::GetJSValue(napi_env env, const T &value, napi_value &o
 {
     auto *val = std::get_if<First>(&value);
     if (val != nullptr) {
-        Convert2JSValue(env, *val, out);
-        return napi_ok;
+        return Convert2JSValue(env, *val, out);
     }
     return GetJSValue<T, Types...>(env, value, out);
 }

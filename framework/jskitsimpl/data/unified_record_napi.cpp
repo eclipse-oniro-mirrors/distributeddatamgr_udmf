@@ -35,6 +35,24 @@ namespace UDMF {
 namespace {
 constexpr const char *VIRTUAL_ENTRY = "virtualEntry";
 
+napi_status ToJsRecordValue(napi_env env, const ValueType &value, napi_value &out)
+{
+    const auto *bytes = std::get_if<std::vector<uint8_t>>(&value);
+    if (bytes == nullptr) {
+        return std::visit([&](const auto &item) { return NapiDataUtils::SetValue(env, item, out); }, value);
+    }
+    void *data = nullptr;
+    auto status = napi_create_arraybuffer(env, bytes->size(), &data, &out);
+    if (status != napi_ok || bytes->empty()) {
+        return status;
+    }
+    if (memcpy_s(data, bytes->size(), bytes->data(), bytes->size()) != EOK) {
+        LOG_ERROR(UDMF_KITS_NAPI, "memcpy_s failed");
+        return napi_generic_failure;
+    }
+    return napi_ok;
+}
+
 napi_status CopySerializableFileUri(napi_env env, napi_value source, napi_value &target)
 {
     napi_value propertyNames = nullptr;
@@ -120,12 +138,12 @@ std::shared_ptr<UnifiedRecord> UnifiedRecordNapi::GenerateNativeRecord(napi_env 
 {
     LOG_DEBUG(UDMF_KITS_NAPI, "UnifiedRecordNapi");
     ValueType value;
-    GetNativeValue(env, type, valueNapi, value);
-
-    UDType utdType = APPLICATION_DEFINED_RECORD;
-    if (UtdUtils::IsValidUtdId(type)) {
-        utdType = static_cast<UDType>(UtdUtils::GetUtdEnumFromUtdId(type));
+    if (GetNativeValue(env, type, valueNapi, value) != napi_ok) {
+        return nullptr;
     }
+
+    UDType utdType = UtdUtils::IsValidUtdId(type) ?
+        static_cast<UDType>(UtdUtils::GetUtdEnumFromUtdId(type)) : APPLICATION_DEFINED_RECORD;
 
     std::map<UDType, std::function<std::shared_ptr<UnifiedRecord>(UDType, ValueType)>> constructors = {
         {TEXT, [](UDType type, ValueType value) { return std::make_shared<Text>(type, value); }},
@@ -162,32 +180,34 @@ std::shared_ptr<UnifiedRecord> UnifiedRecordNapi::GenerateNativeRecord(napi_env 
         return nullptr;
     }
     if (utdType == APPLICATION_DEFINED_RECORD) {
-        std::shared_ptr<ApplicationDefinedRecord> applicationDefinedRecord =
-            std::static_pointer_cast<ApplicationDefinedRecord>(uRecord);
-        applicationDefinedRecord->SetApplicationDefinedType(type);
+        std::static_pointer_cast<ApplicationDefinedRecord>(uRecord)->SetApplicationDefinedType(type);
     }
     return uRecord;
 }
 
-void UnifiedRecordNapi::GetNativeValue(napi_env env, std::string type, napi_value valueNapi, ValueType &value)
+napi_status UnifiedRecordNapi::GetNativeValue(napi_env env, std::string type, napi_value valueNapi, ValueType &value)
 {
     bool isArrayBuffer = false;
-    NAPI_CALL_RETURN_VOID(env, napi_is_arraybuffer(env, valueNapi, &isArrayBuffer));
+    NAPI_CALL_BASE(env, napi_is_arraybuffer(env, valueNapi, &isArrayBuffer), napi_invalid_arg);
     if (isArrayBuffer) {
         void *data = nullptr;
         size_t dataLen = 0;
-        NAPI_CALL_RETURN_VOID(env, napi_get_arraybuffer_info(env, valueNapi, &data, &dataLen));
+        NAPI_CALL_BASE(env, napi_get_arraybuffer_info(env, valueNapi, &data, &dataLen), napi_invalid_arg);
         value = std::vector<uint8_t>(reinterpret_cast<uint8_t *>(data), reinterpret_cast<uint8_t *>(data) + dataLen);
-        return;
+        return napi_ok;
     }
 
     napi_status status;
     napi_valuetype valueType = napi_undefined;
     status = napi_typeof(env, valueNapi, &valueType);
-    ASSERT_ERR_VOID(env, status == napi_ok,
-        Status::E_INVALID_PARAMETERS, "Parameter error: parameter value type must be ValueType");
+    if (status != napi_ok) {
+        return status;
+    }
     if (valueType == napi_object) {
-        ProcessNapiObject(env, type, valueNapi, value);
+        status = ProcessNapiObject(env, type, valueNapi, value);
+        if (status != napi_ok) {
+            return status;
+        }
     } else if (valueType == napi_string) {
         value = std::string();
     } else if (valueType == napi_number) {
@@ -198,39 +218,46 @@ void UnifiedRecordNapi::GetNativeValue(napi_env env, std::string type, napi_valu
         value = std::monostate();
     } else if (valueType == napi_null) {
         value = nullptr;
+    } else {
+        return napi_invalid_arg;
     }
     napi_value serializableValue = valueNapi;
     if (type == GENERAL_FILE_URI && std::holds_alternative<std::shared_ptr<Object>>(value)) {
         status = CopySerializableFileUri(env, valueNapi, serializableValue);
-        ASSERT_ERR_VOID(env, status == napi_ok, Status::E_ERROR, "copy file uri failed");
+        if (status != napi_ok) {
+            return status;
+        }
     }
-    std::visit([&](auto &value) { status = NapiDataUtils::GetValue(env, serializableValue, value); }, value);
-    ASSERT_ERR_VOID(env, status == napi_ok, Status::E_ERROR, "get unifiedRecord failed");
+    return std::visit([&](auto &item) { return NapiDataUtils::GetValue(env, serializableValue, item); }, value);
 }
 
-void UnifiedRecordNapi::ProcessNapiObject(napi_env env, std::string type, napi_value valueNapi, ValueType &value)
+napi_status UnifiedRecordNapi::ProcessNapiObject(napi_env env, std::string type, napi_value valueNapi, ValueType &value)
 {
     if (type == "openharmony.pixel-map") {
         napi_value attrName = nullptr;
         napi_value attrVal = nullptr;
         const std::string uniformDataType = "uniformDataType";
         napi_status status = NapiDataUtils::SetValue(env, uniformDataType, attrName);
-        ASSERT_ERR_VOID(env, status == napi_ok, Status::E_ERROR, "set attrName failed");
+        if (status != napi_ok) {
+            return status;
+        }
         status = napi_get_property(env, valueNapi, attrName, &attrVal);
-        if (status == napi_ok) {
-            std::string proVal;
-            status = NapiDataUtils::GetValue(env, attrVal, proVal);
-            if (status == napi_ok && proVal == "openharmony.pixel-map") {
-                value = std::make_shared<Object>();
-            } else {
-                value = std::shared_ptr<OHOS::Media::PixelMap>(nullptr);
-            }
+        if (status != napi_ok) {
+            return status;
+        }
+        std::string proVal;
+        status = NapiDataUtils::GetValue(env, attrVal, proVal);
+        if (status == napi_ok && proVal == "openharmony.pixel-map") {
+            value = std::make_shared<Object>();
+        } else {
+            value = std::shared_ptr<OHOS::Media::PixelMap>(nullptr);
         }
     } else if (type == "openharmony.want") {
         value = std::shared_ptr<OHOS::AAFwk::Want>(nullptr);
     } else {
         value = std::make_shared<Object>();
     }
+    return napi_ok;
 }
 
 void UnifiedRecordNapi::NewInstance(napi_env env, std::shared_ptr<UnifiedRecord> in, napi_value &out)
@@ -291,19 +318,7 @@ napi_value UnifiedRecordNapi::GetValue(napi_env env, napi_callback_info info)
     auto ctxt = std::make_shared<ContextBase>();
     auto uRecord = GetUnifiedRecord(env, info, ctxt);
     ASSERT_ERR(ctxt->env, (uRecord != nullptr && uRecord->value_ != nullptr), Status::E_ERROR, "invalid object!");
-    if (std::holds_alternative<std::vector<uint8_t>>(uRecord->value_->GetValue())) {
-        auto value = std::get<std::vector<uint8_t>>(uRecord->value_->GetValue());
-        void *data = nullptr;
-        size_t len = value.size();
-        NAPI_CALL(env, napi_create_arraybuffer(env, len, &data, &ctxt->output));
-        if (memcpy_s(data, len, reinterpret_cast<const void *>(value.data()), len) != 0) {
-            LOG_ERROR(UDMF_KITS_NAPI, "memcpy_s failed");
-            return nullptr;
-        }
-    } else {
-        std::visit([&](const auto &value) { NapiDataUtils::SetValue(env, value, ctxt->output); },
-            uRecord->value_->GetValue());
-    }
+    NAPI_CALL(env, ToJsRecordValue(env, uRecord->value_->GetValue(), ctxt->output));
     return ctxt->output;
 }
 
@@ -314,26 +329,25 @@ napi_value UnifiedRecordNapi::AddEntry(napi_env env, napi_callback_info info)
     std::string type;
     napi_value napiValue = nullptr;
     auto input = [env, ctxt, &type, &napiValue](size_t argc, napi_value *argv) {
-        ASSERT_BUSINESS_ERR(ctxt, argc == 0 || argc >= 2,
+        ASSERT_BUSINESS_ERR(ctxt, argc >= 2,
             Status::E_INVALID_PARAMETERS, "Parameter error: Mandatory parameters are left unspecified");
-        if (argc >= 2) {
-            ctxt->status = NapiDataUtils::GetValue(env, argv[0], type);
-            ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok && !type.empty(),
-                Status::E_INVALID_PARAMETERS, "Parameter error: parameter type must be string");
-            napiValue = argv[1];
-        }
+        ctxt->status = NapiDataUtils::GetValue(env, argv[0], type);
+        ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok && !type.empty(),
+            Status::E_INVALID_PARAMETERS, "Parameter error: parameter type must be string");
+        napiValue = argv[1];
     };
     ctxt->GetCbInfoSync(env, info, input);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
     auto uRecord = static_cast<UnifiedRecordNapi *>(ctxt->native);
     ASSERT_ERR(ctxt->env, (uRecord != nullptr && uRecord->value_ != nullptr), Status::E_ERROR, "invalid object!");
     if (uRecord->value_->GetType() == UD_BUTT) {
-        uRecord->value_ = GenerateNativeRecord(env, type, napiValue);
-        ASSERT_ERR(ctxt->env, uRecord->value_ != nullptr, Status::E_INVALID_PARAMETERS,
-            "Parameter error: virtualEntry is invalid");
+        auto record = GenerateNativeRecord(env, type, napiValue);
+        ASSERT_ERR(env, record != nullptr, Status::E_INVALID_PARAMETERS, "Invalid record value");
+        uRecord->value_ = std::move(record);
     } else {
         ValueType value;
-        GetNativeValue(env, type, napiValue, value);
+        ASSERT_ERR(env, GetNativeValue(env, type, napiValue, value) == napi_ok,
+            Status::E_INVALID_PARAMETERS, "Invalid entry value");
         uRecord->value_->AddEntry(type, std::move(value));
     }
     return nullptr;
@@ -357,20 +371,7 @@ napi_value UnifiedRecordNapi::GetEntry(napi_env env, napi_callback_info info)
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
     auto uRecord = static_cast<UnifiedRecordNapi *>(ctxt->native);
     ASSERT_ERR(ctxt->env, (uRecord != nullptr && uRecord->value_ != nullptr), Status::E_ERROR, "invalid object!");
-    ValueType entry = uRecord->value_->GetEntry(type);
-    if (std::holds_alternative<std::vector<uint8_t>>(entry)) {
-        auto value = std::get<std::vector<uint8_t>>(entry);
-        void *data = nullptr;
-        size_t len = value.size();
-        NAPI_CALL(env, napi_create_arraybuffer(env, len, &data, &ctxt->output));
-        if (memcpy_s(data, len, reinterpret_cast<const void *>(value.data()), len) != 0) {
-            LOG_ERROR(UDMF_KITS_NAPI, "memcpy_s failed");
-            return nullptr;
-        }
-    } else {
-        std::visit([&](const auto &value) { NapiDataUtils::SetValue(env, value, ctxt->output); },
-            entry);
-    }
+    NAPI_CALL(env, ToJsRecordValue(env, uRecord->value_->GetEntry(type), ctxt->output));
     return ctxt->output;
 }
 
@@ -381,23 +382,11 @@ napi_value UnifiedRecordNapi::GetEntries(napi_env env, napi_callback_info info)
     auto uRecord = GetUnifiedRecord(env, info, ctxt);
     ASSERT_ERR(ctxt->env, (uRecord != nullptr && uRecord->value_ != nullptr), Status::E_ERROR, "invalid object!");
     std::shared_ptr<std::map<std::string, ValueType>> entries = uRecord->value_->GetEntries();
-    napi_create_object(env, &ctxt->output);
-    for (auto &entry : *entries) {
-        napi_value napiValue = nullptr;
-        if (std::holds_alternative<std::vector<uint8_t>>(entry.second)) {
-            auto vecVal = std::get<std::vector<uint8_t>>(entry.second);
-            void *data = nullptr;
-            size_t len = vecVal.size();
-            NAPI_CALL(env, napi_create_arraybuffer(env, len, &data, &napiValue));
-            if (memcpy_s(data, len, reinterpret_cast<const void *>(vecVal.data()), len) != 0) {
-                LOG_ERROR(UDMF_KITS_NAPI, "memcpy_s failed");
-                return nullptr;
-            }
-        } else {
-            std::visit([&](const auto &value) { NapiDataUtils::SetValue(env, value, napiValue); },
-                entry.second);
-        }
-        napi_set_named_property(env, ctxt->output, entry.first.c_str(), napiValue);
+    NAPI_CALL(env, napi_create_object(env, &ctxt->output));
+    for (const auto &[type, value] : *entries) {
+        napi_value jsValue = nullptr;
+        NAPI_CALL(env, ToJsRecordValue(env, value, jsValue));
+        NAPI_CALL(env, napi_set_named_property(env, ctxt->output, type.c_str(), jsValue));
     }
     return ctxt->output;
 }

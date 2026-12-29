@@ -46,6 +46,7 @@ napi_value TypeDescriptorNapi::New(napi_env env, napi_callback_info info)
     ctxt->GetCbInfoSync(env, info);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
 
+    NAPI_CALL(env, napi_type_tag_object(env, ctxt->self, &TYPE_DESCRIPTOR_TAG));
     auto *descriptorNapi = new (std::nothrow) TypeDescriptorNapi();
     ASSERT_ERR(ctxt->env, descriptorNapi != nullptr, Status::E_ERROR, "no memory for descriptorNapi!");
     descriptorNapi->value_ = std::make_shared<TypeDescriptor>();
@@ -77,6 +78,7 @@ TypeDescriptorNapi *TypeDescriptorNapi::GetDescriptorNapi(napi_env env, napi_cal
     LOG_DEBUG(UDMF_KITS_NAPI, "GetDescriptorNapi");
     ctxt->GetCbInfoSync(env, info);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
+    ASSERT_ERR(env, HasNapiType(env, ctxt->self, TYPE_DESCRIPTOR_TAG), E_INVALID_PARAMETERS, "Invalid descriptor");
     return static_cast<TypeDescriptorNapi *>(ctxt->native);
 }
 
@@ -96,6 +98,8 @@ napi_value TypeDescriptorNapi::BelongsTo(napi_env env, napi_callback_info info)
 
     ctxt->GetCbInfoSync(env, info, input);
     ASSERT_NULL(!ctxt->isThrowError, "BelongsTo Exit");
+    ASSERT_ERR(env, ctxt->status == napi_ok && ctxt->native != nullptr &&
+        HasNapiType(env, ctxt->self, TYPE_DESCRIPTOR_TAG), Status::E_INVALID_PARAMETERS, "Invalid descriptor");
     bool checkRet = false;
     Status status = reinterpret_cast<TypeDescriptorNapi*>(ctxt->native)->value_->BelongsTo(typeId, checkRet);
     ASSERT_ERR(ctxt->env, status == E_OK, status, "invalid arguments!");
@@ -119,6 +123,8 @@ napi_value TypeDescriptorNapi::IsLowerLevelType(napi_env env, napi_callback_info
 
     ctxt->GetCbInfoSync(env, info, input);
     ASSERT_NULL(!ctxt->isThrowError, "IsLowerLevelType Exit");
+    ASSERT_ERR(env, ctxt->status == napi_ok && ctxt->native != nullptr &&
+        HasNapiType(env, ctxt->self, TYPE_DESCRIPTOR_TAG), Status::E_INVALID_PARAMETERS, "Invalid descriptor");
     bool checkRet = false;
     Status status = reinterpret_cast<TypeDescriptorNapi*>(ctxt->native)->value_->IsLowerLevelType(typeId, checkRet);
     ASSERT_ERR(ctxt->env, status == E_OK, status, "invalid arguments!");
@@ -142,6 +148,8 @@ napi_value TypeDescriptorNapi::IsHigherLevelType(napi_env env, napi_callback_inf
 
     ctxt->GetCbInfoSync(env, info, input);
     ASSERT_NULL(!ctxt->isThrowError, "IsHigherLevelType Exit");
+    ASSERT_ERR(env, ctxt->status == napi_ok && ctxt->native != nullptr &&
+        HasNapiType(env, ctxt->self, TYPE_DESCRIPTOR_TAG), Status::E_INVALID_PARAMETERS, "Invalid descriptor");
     bool checkRet = false;
     Status status = reinterpret_cast<TypeDescriptorNapi*>(ctxt->native)->value_->IsHigherLevelType(typeId, checkRet);
     ASSERT_ERR(ctxt->env, status == E_OK, status, "invalid arguments!");
@@ -165,6 +173,8 @@ napi_value TypeDescriptorNapi::Equals(napi_env env, napi_callback_info info)
 
     ctxt->GetCbInfoSync(env, info, input);
     ASSERT_NULL(!ctxt->isThrowError, "Equals Exit");
+    ASSERT_ERR(env, ctxt->status == napi_ok && ctxt->native != nullptr &&
+        HasNapiType(env, ctxt->self, TYPE_DESCRIPTOR_TAG), Status::E_INVALID_PARAMETERS, "Invalid descriptor");
     bool equalsRet = reinterpret_cast<TypeDescriptorNapi*>(ctxt->native)->value_->Equals(typeDescriptor);
     napi_get_boolean(env, equalsRet, &ctxt->output);
     return ctxt->output;

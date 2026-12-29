@@ -50,6 +50,7 @@ napi_value FolderNapi::New(napi_env env, napi_callback_info info)
     ctxt->GetCbInfoSync(env, info);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
 
+    NAPI_CALL(env, napi_type_tag_object(env, ctxt->self, &FOLDER_TAG));
     auto *folder = new (std::nothrow) FolderNapi();
     ASSERT_ERR(ctxt->env, folder != nullptr, Status::E_ERROR, "no memory for folder!");
     folder->value_ = std::make_shared<Folder>();
@@ -80,6 +81,7 @@ FolderNapi *FolderNapi::GetFolder(napi_env env, napi_callback_info info, std::sh
     LOG_DEBUG(UDMF_KITS_NAPI, "FolderNapi");
     ctxt->GetCbInfoSync(env, info);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
+    ASSERT_ERR(env, HasNapiType(env, ctxt->self, FOLDER_TAG), E_INVALID_PARAMETERS, "Invalid folder");
     return static_cast<FolderNapi *>(ctxt->native);
 }
 
@@ -109,6 +111,7 @@ napi_value FolderNapi::SetFolderUri(napi_env env, napi_callback_info info)
     };
     ctxt->GetCbInfoSync(env, info, input);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
+    ASSERT_ERR(env, HasNapiType(env, ctxt->self, FOLDER_TAG), E_INVALID_PARAMETERS, "Invalid folder");
     auto folder = static_cast<FolderNapi *>(ctxt->native);
     ASSERT_ERR(
         ctxt->env, (folder != nullptr && folder->value_ != nullptr), Status::E_ERROR, "invalid object!");

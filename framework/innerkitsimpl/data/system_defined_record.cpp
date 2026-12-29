@@ -23,6 +23,7 @@ SystemDefinedRecord::SystemDefinedRecord() : UnifiedRecord(SYSTEM_DEFINED_RECORD
 
 int64_t SystemDefinedRecord::GetSize()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return static_cast<int64_t>(UnifiedDataUtils::GetDetailsSize(this->details_)) + GetInnerEntriesSize();
 }
 
@@ -43,6 +44,7 @@ SystemDefinedRecord::SystemDefinedRecord(UDType type, ValueType value) : Unified
 
 void SystemDefinedRecord::AddProperty(const std::string &property, UDVariant &value)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     auto it = details_.find(property);
     if (it == details_.end()) {
         details_.insert(std::make_pair(property, value));
@@ -59,6 +61,7 @@ void SystemDefinedRecord::AddProperty(const std::string &property, UDVariant &va
 
 UDVariant SystemDefinedRecord::GetPropertyByName(const std::string &property) const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     auto it = details_.find(property);
     if (it == details_.end()) {
         return nullptr;
@@ -68,6 +71,7 @@ UDVariant SystemDefinedRecord::GetPropertyByName(const std::string &property) co
 
 void SystemDefinedRecord::SetDetails(UDDetails &details)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     this->details_ = details;
     if (std::holds_alternative<std::shared_ptr<Object>>(value_)) {
         auto object = std::get<std::shared_ptr<Object>>(value_);
@@ -79,11 +83,13 @@ void SystemDefinedRecord::SetDetails(UDDetails &details)
 
 UDDetails SystemDefinedRecord::GetDetails() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->details_;
 }
 
 void SystemDefinedRecord::InitObject()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!std::holds_alternative<std::shared_ptr<Object>>(value_)) {
         auto value = value_;
         value_ = std::make_shared<Object>();

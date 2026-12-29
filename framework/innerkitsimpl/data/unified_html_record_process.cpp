@@ -28,7 +28,7 @@
 
 namespace OHOS {
 namespace UDMF {
-constexpr const char *IMG_TAG_PATTERN = "<img.*?>";
+constexpr const char *IMG_TAG_PREFIX = "<img";
 constexpr const char *IMG_TAG_SRC_PATTERN = "src=(['\"])(.*?)\\1";
 constexpr const char *IMG_TAG_SRC_HEAD = "src=\"";
 constexpr const char *IMG_LOCAL_URI = "file:///";
@@ -96,6 +96,11 @@ std::string UnifiedHtmlRecordProcess::RebuildHtmlContent(const std::string &str,
     }
     LOG_INFO(UDMF_CLIENT, "replaceUris size=%{public}zu", replaceUris.size());
     for (auto &replaceUri : replaceUris) {
+        const auto &original = replaceUri.second.first;
+        if (original.empty() || replaceUri.first > strResult.size() ||
+            strResult.compare(replaceUri.first, original.size(), original) != 0) {
+            continue;
+        }
         strResult.replace(replaceUri.first, replaceUri.second.first.size(), replaceUri.second.second);
     }
     return strResult;
@@ -153,17 +158,17 @@ std::vector<UriInfo> UnifiedHtmlRecordProcess::SplitHtmlStr(const std::string &h
 std::vector<std::pair<std::string, uint32_t>> UnifiedHtmlRecordProcess::SplitHtmlWithImgLabel(
     const std::string &htmlContent) noexcept
 {
-    std::smatch match;
-    std::string pattern(IMG_TAG_PATTERN);
-    std::regex reg(pattern);
-    std::string::const_iterator iterStart = htmlContent.begin();
-    std::string::const_iterator iterEnd = htmlContent.end();
     std::vector<std::pair<std::string, uint32_t>> matchs;
-    while (std::regex_search(iterStart, iterEnd, match, reg)) {
-        std::string tmp = match[0];
-        iterStart = match[0].second;
-        uint32_t position = static_cast<uint32_t>(match[0].first - htmlContent.begin());
-        matchs.emplace_back(tmp, position);
+    size_t start = 0;
+    while ((start = htmlContent.find(IMG_TAG_PREFIX, start)) != std::string::npos) {
+        const auto end = htmlContent.find_first_of(">\r\n", start);
+        if (end == std::string::npos || start > UINT32_MAX) {
+            break;
+        }
+        if (htmlContent[end] == '>') {
+            matchs.emplace_back(htmlContent.substr(start, end - start + 1), static_cast<uint32_t>(start));
+        }
+        start = end + 1;
     }
     return matchs;
 }

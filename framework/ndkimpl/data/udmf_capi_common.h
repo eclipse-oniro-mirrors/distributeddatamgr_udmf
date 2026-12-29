@@ -20,6 +20,7 @@
 #include "unified_data.h"
 #include "udmf.h"
 #include "uri_permission_util.h"
+#include <map>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -36,7 +37,7 @@ struct UdsObject {
     std::shared_ptr<OHOS::UDMF::Object> obj;
     mutable std::mutex mutex;
     explicit UdsObject(int cid);
-    template<typename T> T* GetUdsValue(const char* paramName);
+    template<typename T> T* GetUdsValueLocked(const char* paramName);
     template<typename T> int SetUdsValue(const char* paramName, const T &pramValue);
 private:
     template<typename T> bool HasObjectKey(const char* paramName);
@@ -104,11 +105,9 @@ struct OH_UdsContentForm : public UdsObject {
 struct OH_UdmfRecord {
     const int64_t cid = UDMF_UNIFIED_RECORD_STRUCT_ID;
     std::shared_ptr<OHOS::UDMF::UnifiedRecord> record_;
-    unsigned char *recordData {nullptr};
-    unsigned int recordDataLen {0};
+    std::map<std::string, std::vector<uint8_t>> entryCache;
     char **typesArray {nullptr};
     unsigned int typesCount {0};
-    std::string lastType;
     std::recursive_mutex mutex;
 };
 
@@ -143,7 +142,7 @@ struct OH_Udmf_ProgressInfo {
 };
 
 struct OH_UdmfDataLoadInfo {
-    char **typesArray {nullptr};
+    std::shared_ptr<char *[]> typesArray;
     unsigned int typesCount {0};
     unsigned int recordsCount {0};
     std::shared_ptr<std::mutex> mutex = std::make_shared<std::mutex>();

@@ -73,8 +73,7 @@ private:
     void HandleUris(CopyContext &context);
     void UpdateUriInfo(const std::string &destUri, const std::shared_ptr<UnifiedRecord> &record,
         UriInfo uri);
-    bool CopyFile(const std::string &srcUri, const std::string &destFileUri,
-        const std::shared_ptr<UnifiedRecord> &record, CopyContext &context);
+    bool CopyFile(const std::string &srcUri, const std::string &destFileUri, CopyContext &context);
     static void HandleProgress(const std::string &srcUri, const std::string &destFileUri,
         FileProgress &progress, uint64_t processSize, uint64_t totalFileSize);
     std::string ConstructDestUri(const std::string &destUri, const std::string &srcUri);

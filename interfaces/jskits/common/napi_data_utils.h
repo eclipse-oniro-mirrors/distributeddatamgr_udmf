@@ -38,6 +38,16 @@
 
 namespace OHOS {
 namespace UDMF {
+inline constexpr napi_type_tag TYPE_DESCRIPTOR_TAG { 0x5f62d27e98464329ULL, 0xbbe08ae4236ba128ULL };
+inline constexpr napi_type_tag UNIFIED_DATA_TAG { 0x90b3137373c44fc2ULL, 0xa090049e637af54cULL };
+inline constexpr napi_type_tag FOLDER_TAG { 0x4d705e34520b4986ULL, 0xbb2dceaea42eb312ULL };
+
+inline bool HasNapiType(napi_env env, napi_value value, const napi_type_tag &tag)
+{
+    bool matches = false;
+    return napi_check_object_type_tag(env, value, &tag, &matches) == napi_ok && matches;
+}
+
 class API_EXPORT NapiDataUtils {
 public:
     /* napi_value <-> bool */

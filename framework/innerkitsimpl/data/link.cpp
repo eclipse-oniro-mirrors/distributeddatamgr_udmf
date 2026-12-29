@@ -42,6 +42,11 @@ Link::Link(UDType type, ValueType value) : Text(type, value)
             details_ = ObjectUtils::ConvertToUDDetails(detailObj);
         }
     }
+    if (url_.size() >= MAX_TEXT_LEN || description_.size() >= MAX_TEXT_LEN) {
+        url_.clear();
+        description_.clear();
+        value_ = std::monostate {};
+    }
 }
 
 Link::Link(const std::string &url, const std::string &description)
@@ -56,17 +61,20 @@ Link::Link(const std::string &url, const std::string &description)
 
 int64_t Link::GetSize()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return static_cast<int64_t>(UnifiedDataUtils::GetDetailsSize(this->details_) + this->url_.size() +
         this->description_.size()) + GetInnerEntriesSize();
 }
 
 std::string Link::GetUrl() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->url_;
 }
 
 void Link::SetUrl(const std::string &url)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (url.length() >= MAX_TEXT_LEN) {
         return;
     }
@@ -81,11 +89,13 @@ void Link::SetUrl(const std::string &url)
 
 std::string Link::GetDescription() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->description_;
 }
 
 void Link::SetDescription(const std::string &description)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (description.length() >= MAX_TEXT_LEN) {
         return;
     }
@@ -100,6 +110,7 @@ void Link::SetDescription(const std::string &description)
 
 void Link::InitObject()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!std::holds_alternative<std::shared_ptr<Object>>(value_)) {
         auto value = value_;
         value_ = std::make_shared<Object>();

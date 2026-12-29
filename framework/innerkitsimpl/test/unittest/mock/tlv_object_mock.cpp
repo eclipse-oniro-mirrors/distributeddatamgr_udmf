@@ -177,7 +177,10 @@ bool TLVObject::HasExpectBuffer(const uint32_t expectLen) const
     return true;
 }
 
-void TLVObject::PrepareBufferForFile(size_t size) { }
+bool TLVObject::PrepareWrite(size_t size)
+{
+    return true;
+}
 
 std::uint8_t *TLVObject::GetStartCursor()
 {

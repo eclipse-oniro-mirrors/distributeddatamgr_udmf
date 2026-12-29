@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 #define LOG_TAG "UnifiedKey"
+#include <mutex>
 #include <sstream>
 #include "unified_key.h"
 
@@ -140,13 +141,9 @@ bool UnifiedKey::CheckCharacter(const std::string_view& data, const std::bitset<
         LOG_DEBUG(UDMF_FRAMEWORK, "empty key");
         return false;
     }
-    size_t dataLen = data.size();
-    for (size_t i = 0; i < dataLen; ++i) {
-        if (static_cast<int>(data[i]) >= 0 && static_cast<int>(data[i]) < 128) { // 128:ASCII Max Number
-            bool isLegal = rule.test(data[i]);
-            if (!isLegal) {
-                return false;
-            }
+    for (unsigned char ch : data) {
+        if (ch >= rule.size() || !rule.test(ch)) {
+            return false;
         }
     }
     return true;
@@ -154,24 +151,18 @@ bool UnifiedKey::CheckCharacter(const std::string_view& data, const std::bitset<
 
 void UnifiedKey::PreliminaryWork()
 {
-    // All intentions are composed of uppercase and lowercase letters and underscores.
-    if (g_ruleIntention.none()) {
-        for (char i : INTENTION_AGGREGATE_VIEW) {
-            g_ruleIntention.set(i);
+    static std::once_flag flag;
+    std::call_once(flag, [] {
+        for (char ch : INTENTION_AGGREGATE_VIEW) {
+            g_ruleIntention.set(ch);
         }
-    }
-    // All bundle name are composed of uppercase and lowercase letters and dots.
-    if (g_ruleBundleName.none()) {
-        for (char i : BUNDLE_AGGREGATE_VIEW) {
-            g_ruleBundleName.set(i);
+        for (char ch : BUNDLE_AGGREGATE_VIEW) {
+            g_ruleBundleName.set(ch);
         }
-    }
-    // Characters of groupId are taken from Ascii codes 48 to 122.
-    if (g_ruleGroupId.none()) {
-        for (char i : GROUPID_AGGREGATE_VIEW) {
-            g_ruleGroupId.set(i);
+        for (char ch : GROUPID_AGGREGATE_VIEW) {
+            g_ruleGroupId.set(ch);
         }
-    }
+    });
 }
 } // namespace UDMF
 } // namespace OHOS

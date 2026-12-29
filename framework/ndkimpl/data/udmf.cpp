@@ -478,6 +478,7 @@ int OH_UdmfOptions_Reset(OH_UdmfOptions* pThis)
     }
     pThis->key.clear();
     pThis->intention = Udmf_Intention {};
+    pThis->visibility = Udmf_Visibility {};
     return UDMF_E_OK;
 }
 
@@ -767,10 +768,7 @@ void OH_UdmfRecord_Destroy(OH_UdmfRecord* record)
     }
     {
         std::lock_guard<std::recursive_mutex> lock(record->mutex);
-        if (record->recordData != nullptr) {
-            delete[] record->recordData;
-            record->recordData = nullptr;
-        }
+        record->entryCache.clear();
         NdkDataConversion::DestroyStringArray(record->typesArray, record->typesCount);
     }
     delete record;
@@ -796,10 +794,7 @@ int OH_UdmfRecord_AddGeneralEntry(OH_UdmfRecord* record, const char* typeId,
     } else {
         record->record_->AddEntry(typeId, obj);
     }
-    delete[] record->recordData;
-    record->recordData = nullptr;
-    record->recordDataLen = 0;
-    record->lastType.clear();
+    record->entryCache.erase(typeId);
     return UDMF_E_OK;
 }
 
@@ -827,28 +822,6 @@ static int ReadGeneralEntry(const std::shared_ptr<UnifiedRecord>& nativeRecord, 
     return UDMF_E_OK;
 }
 
-static void ReturnGeneralEntry(OH_UdmfRecord* record, unsigned char** entry, unsigned int* count,
-    std::vector<uint8_t>* copy)
-{
-    *entry = record->recordData;
-    *count = record->recordDataLen;
-    if (copy != nullptr) {
-        copy->assign(record->recordData, record->recordData + record->recordDataLen);
-    }
-}
-
-static std::unique_ptr<unsigned char[]> CopyGeneralEntryBuffer(const std::vector<uint8_t>& bytes)
-{
-    // Preserve the C API's allocation-failure return when exceptions are disabled.
-    auto data = new (std::nothrow) unsigned char[bytes.size()];
-    if (data == nullptr) {
-        return nullptr;
-    }
-    std::unique_ptr<unsigned char[]> buffer(data);
-    std::copy(bytes.begin(), bytes.end(), buffer.get());
-    return buffer;
-}
-
 static int GetGeneralEntry(OH_UdmfRecord* record, const char* typeId, unsigned char** entry, unsigned int* count,
     std::vector<uint8_t>* copy)
 {
@@ -861,31 +834,23 @@ static int GetGeneralEntry(OH_UdmfRecord* record, const char* typeId, unsigned c
         LOG_ERROR(UDMF_CAPI, "not has typeId");
         return UDMF_E_INVALID_PARAM;
     }
-    if (record->recordData != nullptr && record->lastType == typeId) {
-        LOG_DEBUG(UDMF_CAPI, "return cache value");
-        ReturnGeneralEntry(record, entry, count, copy);
-        return UDMF_E_OK;
+    // Reading a different type must preserve previously borrowed entries.
+    auto it = record->entryCache.find(typeId);
+    if (it == record->entryCache.end()) {
+        auto nativeRecord = record->record_;
+        nativeRecord->InitObject();
+        std::vector<uint8_t> bytes;
+        int status = ReadGeneralEntry(nativeRecord, typeId, bytes);
+        if (status != UDMF_E_OK) {
+            LOG_ERROR(UDMF_CAPI, "Get value from valueType failed. result: %{public}d", status);
+            return status;
+        }
+        it = record->entryCache.try_emplace(typeId, std::move(bytes)).first;
     }
-    auto nativeRecord = record->record_;
-    nativeRecord->InitObject();
-    std::vector<uint8_t> bytes;
-    int status = ReadGeneralEntry(nativeRecord, typeId, bytes);
-    if (status != UDMF_E_OK) {
-        LOG_ERROR(UDMF_CAPI, "Get value from valueType failed. result: %{public}d", status);
-        return status;
-    }
-    auto buffer = CopyGeneralEntryBuffer(bytes);
-    if (buffer == nullptr) {
-        LOG_ERROR(UDMF_CAPI, "Failed to apply for memory.");
-        return UDMF_ERR;
-    }
-    delete[] record->recordData;
-    record->recordData = buffer.release();
-    record->recordDataLen = bytes.size();
-    record->lastType = typeId;
-    ReturnGeneralEntry(record, entry, count, nullptr);
+    *entry = it->second.data();
+    *count = it->second.size();
     if (copy != nullptr) {
-        copy->swap(bytes);
+        *copy = it->second;
     }
     return UDMF_E_OK;
 }
@@ -907,7 +872,9 @@ void AddUds(OH_UdmfRecord* record, UdsObject* udsObject, UDType type)
     if (record->record_->GetType() == UD_BUTT) {
         record->record_ = std::make_shared<T>(type, object);
     } else {
-        record->record_->AddEntry(UtdUtils::GetUtdIdFromUtdEnum(type), object);
+        auto typeId = UtdUtils::GetUtdIdFromUtdEnum(type);
+        record->record_->AddEntry(typeId, object);
+        record->entryCache.erase(typeId);
     }
 }
 
@@ -1336,7 +1303,6 @@ int OH_UdmfProperty_SetAuthPermission(OH_UdmfProperty* properties, uint32_t auth
     std::lock_guard<std::mutex> lock(properties->mutex);
     if (!IsAuthPolicyValid(authPolicy)) {
         LOG_ERROR(UDMF_CAPI, "invalid auth policy.");
-        properties->properties_->uriAuthorizationPolicies.emplace_back(UriPermission::NONE);
         return UDMF_E_INVALID_PARAM;
     }
     properties->properties_->uriAuthorizationPolicies = UriPermissionUtil::FromMask(NormalizeAuthPolicy(authPolicy));
@@ -1373,11 +1339,11 @@ int OH_UdmfRecordProvider_SetData(OH_UdmfRecordProvider* provider, void* context
         LOG_ERROR(UDMF_CAPI, "Provider or callback is nullptr.");
         return UDMF_E_INVALID_PARAM;
     }
-    provider->callback = callback;
     if (context != nullptr && finalize == nullptr) {
         LOG_ERROR(UDMF_CAPI, "finalize function is null when context not null");
         return UDMF_E_INVALID_PARAM;
     }
+    provider->callback = callback;
     provider->context = context;
     provider->finalize = finalize;
     return UDMF_E_OK;
@@ -1484,14 +1450,24 @@ void OH_UdmfGetDataParams_SetDataProgressListener(OH_UdmfGetDataParams* params,
     params->dataProgressListener = dataProgressListener;
 }
 
+static void CopyDataLoadInfo(const OH_UdmfDataLoadInfo& source, OH_UdmfDataLoadInfo& target)
+{
+    if (source.mutex == target.mutex) {
+        return;
+    }
+    std::scoped_lock lock(*source.mutex, *target.mutex);
+    target.typesArray = source.typesArray;
+    target.typesCount = source.typesCount;
+    target.recordsCount = source.recordsCount;
+}
+
 void OH_UdmfGetDataParams_SetAcceptableInfo(OH_UdmfGetDataParams* params, OH_UdmfDataLoadInfo* acceptableInfo)
 {
     if (params == nullptr || acceptableInfo == nullptr) {
         LOG_ERROR(UDMF_CAPI, "Params or acceptableInfo is nullptr.");
         return;
     }
-    std::lock_guard<std::mutex> lock(*acceptableInfo->mutex);
-    params->acceptableInfo = *acceptableInfo;
+    CopyDataLoadInfo(*acceptableInfo, params->acceptableInfo);
 }
 
 OH_UdmfDataLoadParams* OH_UdmfDataLoadParams_Create()
@@ -1528,8 +1504,7 @@ void OH_UdmfDataLoadParams_SetDataLoadInfo(OH_UdmfDataLoadParams* params, OH_Udm
         LOG_ERROR(UDMF_CAPI, "Params or dataLoadInfo is nullptr.");
         return;
     }
-    std::lock_guard<std::mutex> lock(*dataLoadInfo->mutex);
-    params->dataLoadInfo = *dataLoadInfo;
+    CopyDataLoadInfo(*dataLoadInfo, params->dataLoadInfo);
 }
 
 OH_UdmfDataLoadInfo* OH_UdmfDataLoadInfo_Create()
@@ -1548,7 +1523,6 @@ void OH_UdmfDataLoadInfo_Destroy(OH_UdmfDataLoadInfo* dataLoadInfo)
         LOG_ERROR(UDMF_CAPI, "DataLoadInfo is nullptr.");
         return;
     }
-    NdkDataConversion::DestroyStringArray(dataLoadInfo->typesArray, dataLoadInfo->typesCount);
     delete dataLoadInfo;
 }
 
@@ -1560,7 +1534,7 @@ char** OH_UdmfDataLoadInfo_GetTypes(OH_UdmfDataLoadInfo* dataLoadInfo, unsigned 
     }
     std::lock_guard<std::mutex> lock(*dataLoadInfo->mutex);
     *count = dataLoadInfo->typesCount;
-    return dataLoadInfo->typesArray;
+    return dataLoadInfo->typesArray.get();
 }
 
 void OH_UdmfDataLoadInfo_SetType(OH_UdmfDataLoadInfo* dataLoadInfo, const char* type)
@@ -1584,13 +1558,8 @@ void OH_UdmfDataLoadInfo_SetType(OH_UdmfDataLoadInfo* dataLoadInfo, const char* 
     }
     types.insert(type);
     std::vector<std::string> typeLabels {types.begin(), types.end()};
-    NdkDataConversion::DestroyStringArray(dataLoadInfo->typesArray, dataLoadInfo->typesCount);
-    dataLoadInfo->typesArray = NdkDataConversion::StrVectorToTypesArray(typeLabels);
-    if (dataLoadInfo->typesArray == nullptr) {
-        dataLoadInfo->typesCount = 0;
-    } else {
-        dataLoadInfo->typesCount = typeLabels.size();
-    }
+    dataLoadInfo->typesArray = NdkDataConversion::CreateSharedTypesArray(typeLabels);
+    dataLoadInfo->typesCount = dataLoadInfo->typesArray == nullptr ? 0 : typeLabels.size();
 }
 
 int OH_UdmfDataLoadInfo_GetRecordCount(OH_UdmfDataLoadInfo* dataLoadInfo)
@@ -1616,7 +1585,7 @@ void OH_UdmfDataLoadInfo_SetRecordCount(OH_UdmfDataLoadInfo* dataLoadInfo, unsig
 // This function does not prevent array out-of-bounds access, and users must ensure it themselves.
 OH_UdmfData* OH_UDMF_GetDataElementAt(OH_UdmfData** dataArray, unsigned int index)
 {
-    if (dataArray == nullptr) {
+    if (dataArray == nullptr || *dataArray == nullptr) {
         LOG_ERROR(UDMF_CAPI, "DataArray is nullptr.");
         return nullptr;
     }

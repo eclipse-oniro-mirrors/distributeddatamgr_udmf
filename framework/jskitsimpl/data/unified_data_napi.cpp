@@ -67,6 +67,7 @@ napi_value UnifiedDataNapi::New(napi_env env, napi_callback_info info)
     // Parsing input parameters
     ctxt->GetCbInfoSync(env, info, input);
     ASSERT_ERR(ctxt->env, ctxt->status == napi_ok, Status::E_ERROR, ctxt->error);
+    NAPI_CALL(env, napi_type_tag_object(env, ctxt->self, &UNIFIED_DATA_TAG));
     auto *uData = new (std::nothrow) UnifiedDataNapi();
     ASSERT_ERR(ctxt->env, uData != nullptr, Status::E_ERROR, "no memory for unified data!");
 
@@ -88,12 +89,15 @@ napi_value UnifiedDataNapi::New(napi_env env, napi_callback_info info)
     if (uRecord) {
         uData->value_->AddRecord(uRecord->value_);
     }
+    if (napi_wrap(env, ctxt->self, uData, Destructor, nullptr, nullptr) != napi_ok) {
+        Destructor(env, uData, nullptr);
+        return nullptr;
+    }
     auto status = napi_coerce_to_native_binding_object(
         env, ctxt->self, DetachUnifiedData, AttachUnifiedData, uData, nullptr);
     if (status != napi_ok) {
         LOG_ERROR(UDMF_KITS_NAPI, "napi_coerce_to_native_binding_object failed!");
     }
-    ASSERT_CALL(env, napi_wrap(env, ctxt->self, uData, Destructor, nullptr, nullptr), uData);
     return ctxt->self;
 }
 
@@ -103,38 +107,11 @@ napi_value UnifiedDataNapi::AttachUnifiedData(napi_env env, void *value, void *)
         LOG_ERROR(UDMF_KITS_NAPI, "Invalid value.");
         return nullptr;
     }
-    auto *data = static_cast<UnifiedDataNapi *>(value);
+    // Only native data crosses environments. Create JS references in the destination.
+    std::unique_ptr<UnifiedDataNapi> data(static_cast<UnifiedDataNapi *>(value));
     napi_value jsData = nullptr;
-    auto status = napi_create_object(env, &jsData);
-    if (status != napi_ok) {
-        LOG_ERROR(UDMF_KITS_NAPI, "napi_create_object failed!");
-        delete data;
-        return nullptr;
-    }
-    napi_property_descriptor properties[] = {
-        DECLARE_NAPI_FUNCTION("addRecord", AddRecord),
-        DECLARE_NAPI_FUNCTION("getRecords", GetRecords),
-        DECLARE_NAPI_FUNCTION("hasType", HasType),
-        DECLARE_NAPI_FUNCTION("getTypes", GetTypes),
-        DECLARE_NAPI_GETTER_SETTER("properties", GetProperties, SetProperties),
-    };
-    status = napi_define_properties(env, jsData, sizeof(properties) / sizeof(properties[0]), properties);
-    if (status != napi_ok) {
-        LOG_ERROR(UDMF_KITS_NAPI, "napi_define_properties failed!");
-        delete data;
-        return nullptr;
-    }
-    status = napi_coerce_to_native_binding_object(
-        env, jsData, DetachUnifiedData, AttachUnifiedData, value, nullptr);
-    if (status != napi_ok) {
-        LOG_ERROR(UDMF_KITS_NAPI, "napi_coerce_to_native_binding_object failed!");
-        delete data;
-        return nullptr;
-    }
-    status = napi_wrap(env, jsData, value, Destructor, nullptr, nullptr);
-    if (status != napi_ok) {
-        LOG_ERROR(UDMF_KITS_NAPI, "napi_wrap failed!");
-        delete data;
+    if (NewInstance(env, data->value_, jsData) != napi_ok) {
+        LOG_ERROR(UDMF_KITS_NAPI, "Attaching UnifiedData failed");
         return nullptr;
     }
     return jsData;
@@ -154,20 +131,6 @@ void* UnifiedDataNapi::DetachUnifiedData(napi_env env, void *value, void *)
     }
     result->value_ = origin->value_;
 
-    int argc = 0;
-    napi_value argv[0] = {};
-    UnifiedDataPropertiesNapi* propertiesNapi = nullptr;
-    result->propertyRef_ = NewWithRef(env, argc, argv, reinterpret_cast<void **>(&propertiesNapi),
-        UnifiedDataPropertiesNapi::Constructor(env));
-    if (propertiesNapi == nullptr) {
-        LOG_ERROR(UDMF_KITS_NAPI, "new UnifiedDataPropertiesNapi failed!");
-        if (result->propertyRef_ != nullptr) {
-            napi_delete_reference(env, result->propertyRef_);
-        }
-        delete result;
-        return nullptr;
-    }
-    propertiesNapi->value_ = origin->value_->GetProperties();
     return result;
 }
 
@@ -191,7 +154,7 @@ napi_status UnifiedDataNapi::NewInstance(napi_env env, std::shared_ptr<UnifiedDa
     napi_status status = napi_unwrap(env, out, reinterpret_cast<void **>(&unifiedData));
     if (status != napi_ok || unifiedData == nullptr) {
         LOG_ERROR(UDMF_KITS_NAPI, "napi_unwrap unifiedData failed, status=%{public}d", status);
-        return status;
+        return napi_generic_failure;
     }
     unifiedData->value_ = in;
 
@@ -205,7 +168,7 @@ napi_status UnifiedDataNapi::NewInstance(napi_env env, std::shared_ptr<UnifiedDa
     status = napi_unwrap(env, value, reinterpret_cast<void **>(&propertiesNapi));
     if (status != napi_ok || propertiesNapi == nullptr) {
         LOG_ERROR(UDMF_KITS_NAPI, "napi_unwrap propertiesNapi failed, status=%{public}d", status);
-        return status;
+        return napi_generic_failure;
     }
     propertiesNapi->value_ = in->GetProperties();
     return napi_ok;
@@ -413,12 +376,14 @@ napi_value UnifiedDataNapi::SetProperties(napi_env env, napi_callback_info info)
             Status::E_INVALID_PARAMETERS, "Parameter error: parameter properties type must be UnifiedDataProperties");
 
         auto uData = static_cast<UnifiedDataNapi*>(ctxt->native);
+        napi_ref newRef = nullptr;
+        ctxt->status = napi_create_reference(env, argv[0], 1, &newRef);
+        ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok && newRef != nullptr,
+            Status::E_ERROR, "napi_create_reference to properties failed!");
         if (uData->propertyRef_ != nullptr) {
             napi_delete_reference(env, uData->propertyRef_);
         }
-        ctxt->status = napi_create_reference(env, argv[0], 1, &uData->propertyRef_);
-        ASSERT_BUSINESS_ERR(ctxt, ctxt->status == napi_ok,
-            Status::E_ERROR, "napi_create_reference to properties failed!");
+        uData->propertyRef_ = newRef;
         uData->value_->SetProperties(propertiesNapi->value_);
     };
     ctxt->GetCbInfoSync(env, info, input);

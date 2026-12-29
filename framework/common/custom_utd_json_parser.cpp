@@ -14,6 +14,7 @@
  */
 #define LOG_TAG "CustomUtdJsonParser"
 #include "custom_utd_json_parser.h"
+#include <algorithm>
 #include <cstdint>
 #include "logger.h"
 namespace OHOS {
@@ -64,11 +65,65 @@ bool CustomUtdJsonParser::ParseStoredCustomUtdJson(const std::string &jsonData,
     return true;
 }
 
+namespace {
+constexpr size_t MAX_USER_JSON_SIZE = 8 * 1024 * 1024;
+using Json = CustomUtdJsonParser::json;
+
+bool FitsUserField(const Json &field)
+{
+    auto fits = [](const Json &item) {
+        return !item.is_string() || item.get_ref<const std::string &>().size() <= MAX_UTD_FIELD_LENGTH;
+    };
+    if (!field.is_array()) {
+        return fits(field);
+    }
+    return field.size() <= MAX_CUSTOM_UTD_COUNT && std::all_of(field.begin(), field.end(), fits);
+}
+
+bool FitsUserRecord(const Json &record)
+{
+    if (record.is_array()) {
+        return std::all_of(record.begin(), record.end(), [](const Json &field) {
+            return FitsUserField(field.contains(ENCODED_VALUE) ? field.at(ENCODED_VALUE) : field);
+        });
+    }
+    for (const auto *key : {TYPEID, BELONGINGTOTYPES, FILE_NAME_EXTENSTENSIONS, MIME_TYPES, DESCRIPTION,
+        REFERENCE_URL, ICON_FILE, OWNER, INSTALLERS}) {
+        auto field = record.find(key);
+        if (field != record.end() && !FitsUserField(*field)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool CheckUserDescriptors(const Json &root, const std::string &name, size_t &remaining)
+{
+    auto node = root.find(name);
+    if (node == root.end()) {
+        return true;
+    }
+    const auto &records = node->is_object() && node->contains(ENCODED_RECORDS) ? node->at(ENCODED_RECORDS) : *node;
+    if (!records.is_array() || records.size() > remaining) {
+        return false;
+    }
+    remaining -= records.size();
+    if (node->is_object() && node->contains(ENCODED_STRINGS)) {
+        for (const auto &str : node->at(ENCODED_STRINGS)) {
+            if (!FitsUserField(str)) {
+                return false;
+            }
+        }
+    }
+    return std::all_of(records.begin(), records.end(), FitsUserRecord);
+}
+} // namespace
+
 bool CustomUtdJsonParser::ParseUserCustomUtdJson(const std::string &jsonData,
                                                  std::vector<TypeDescriptorCfg> &typesDeclarations,
                                                  std::vector<TypeDescriptorCfg> &typesReference)
 {
-    if (jsonData.empty()) {
+    if (jsonData.empty() || jsonData.size() > MAX_USER_JSON_SIZE) {
         return false;
     }
     auto jsonRoot = json::parse(jsonData, nullptr, false, true);
@@ -80,7 +135,10 @@ bool CustomUtdJsonParser::ParseUserCustomUtdJson(const std::string &jsonData,
         LOG_ERROR(UDMF_CLIENT, "Parsed JSON root is not an object");
         return false;
     }
-    if (!GetTypeDescriptors(jsonRoot, UTD_CUSTOM_DECLARATION, typesDeclarations) ||
+    size_t remaining = MAX_CUSTOM_UTD_COUNT;
+    if (!CheckUserDescriptors(jsonRoot, UTD_CUSTOM_DECLARATION, remaining) ||
+        !CheckUserDescriptors(jsonRoot, UTD_CUSTOM_REFERENCE, remaining) ||
+        !GetTypeDescriptors(jsonRoot, UTD_CUSTOM_DECLARATION, typesDeclarations) ||
         !GetTypeDescriptors(jsonRoot, UTD_CUSTOM_REFERENCE, typesReference)) {
         LOG_ERROR(UDMF_CLIENT, "Failed to get type descriptors");
         return false;

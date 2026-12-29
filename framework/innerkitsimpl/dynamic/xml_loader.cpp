@@ -52,7 +52,7 @@ XmlLoader::XmlLoader()
 {
     handler_ = SoAutoUnloadManager::GetHandler();
     if (handler_ == nullptr) {
-        LOG_ERROR(UDMF_KITS_INNER, "load so fail! msg=%{public}s", dlerror());
+        LOG_ERROR(UDMF_KITS_INNER, "load so failed");
     }
 }
 

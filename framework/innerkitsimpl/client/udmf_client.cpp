@@ -37,6 +37,7 @@ namespace OHOS {
 namespace UDMF {
 constexpr const char *TAG = "UdmfClient::";
 constexpr const char *BUNDLE_IN_APP = "udmf.inapp.data";
+static std::mutex g_cacheMutex;
 static constexpr int KEY_LEN = 32;
 static constexpr int FILE_TYPES_MAX_SIZE = 1024;
 static constexpr std::initializer_list<std::string_view> FILE_TOP_TYPES = { "general.file-uri", "general.file" };
@@ -143,8 +144,11 @@ void UdmfClient::ProcessDragIfInApp(UnifiedData &unifiedData, std::string &inten
     std::string bundleName = BUNDLE_IN_APP;
     UnifiedKey udKey = UnifiedKey(intentionDrag, bundleName, UTILS::GenerateId());
     key = udKey.GetUnifiedKey();
-    dataCache_.Clear();
-    dataCache_.Insert(key, unifiedData);
+    {
+        std::lock_guard<std::mutex> lock(g_cacheMutex);
+        dataCache_.Clear();
+        dataCache_.Insert(key, unifiedData);
+    }
     LOG_INFO(UDMF_CLIENT, "SetData in app success, bundleName:%{public}s.", bundleName.c_str());
     RadarReporterAdapter::ReportNormal(std::string(__FUNCTION__),
         BizScene::SET_DATA, SetDataStage::SET_DATA_END, StageRes::SUCCESS, BizState::DFX_END);
@@ -341,7 +345,9 @@ Status UdmfClient::GetSummary(const QueryOption &query, Summary &summary)
         LOG_ERROR(UDMF_CLIENT, "Service unavailable");
         return E_IPC;
     }
+    std::unique_lock<std::mutex> cacheLock(g_cacheMutex);
     auto it = dataCache_.Find(query.key);
+    cacheLock.unlock();
     if (it.first) {
         UdmfConversion::InitValueObject(it.second);
         UnifiedDataHelper::GetSummary(it.second, summary);
@@ -433,6 +439,8 @@ Status UdmfClient::GetAppShareOption(const std::string &intention, enum ShareOpt
     int32_t ret = service->GetAppShareOption(intention, shareOptionRet);
     if (ShareOptionsUtil::IsValid(shareOptionRet)) {
         shareOption = static_cast<ShareOptions>(shareOptionRet);
+    } else if (ret == E_OK) {
+        return E_READ_PARCEL_ERROR;
     }
     if (ret != E_OK) {
         LOG_INFO(UDMF_CLIENT, "No share option was obtained, ret = %{public}d", ret);
@@ -459,10 +467,12 @@ Status UdmfClient::RemoveAppShareOption(const std::string &intention)
 
 Status UdmfClient::GetDataFromCache(const QueryOption &query, UnifiedData &unifiedData)
 {
+    std::unique_lock<std::mutex> cacheLock(g_cacheMutex);
     auto it = dataCache_.Find(query.key);
     if (it.first) {
         unifiedData = it.second;
         dataCache_.Erase(query.key);
+        cacheLock.unlock();
         auto records = unifiedData.GetRecords();
         for (auto &record : records) {
             // Native file subclasses use a specific primary UTD and expose GENERAL_FILE_URI through GetUtdId2().
@@ -498,7 +508,7 @@ Status UdmfClient::GetParentType(Summary &oldSummary, Summary &newSummary)
 
 Status UdmfClient::SetDelayInfo(const DataLoadParams &dataLoadParams, std::string &key)
 {
-    if (dataLoadParams.dataLoadInfo.sequenceKey.length() != KEY_LEN) {
+    if (!dataLoadParams.loadHandler || dataLoadParams.dataLoadInfo.sequenceKey.length() != KEY_LEN) {
         LOG_ERROR(UDMF_CLIENT, "Invalid key=%{public}s", dataLoadParams.dataLoadInfo.sequenceKey.c_str());
         return E_INVALID_PARAMETERS;
     }

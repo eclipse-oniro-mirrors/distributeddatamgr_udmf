@@ -270,7 +270,9 @@ template <> bool Reading(UnifiedKey &output, TLVObject &data, const TLVHead &hea
                 }
                 break;
             default:
-                data.Skip(headItem);
+                if (!data.Skip(headItem)) {
+                    return false;
+                }
         }
     }
     return true;
@@ -360,7 +362,9 @@ template <> bool Reading(UnifiedData &output, TLVObject &data, const TLVHead &he
             output.SetProperties(std::move(properties));
             continue;
         }
-        data.Skip(headItem);
+        if (!data.Skip(headItem)) {
+            return false;
+        }
     }
     return true;
 }
@@ -476,9 +480,7 @@ template <> size_t CountBufferSize(const OHOS::AAFwk::WantParams &input, TLVObje
         LOG_ERROR(UDMF_FRAMEWORK, "Marshalling want error when Count");
         return 0;
     }
-    auto size = parcel.GetDataSize();
-    std::vector<std::uint8_t> val(size);
-    return CountBufferSize(val, data);
+    return data.CountBytes(parcel.GetDataSize());
 }
 
 template <> bool Writing(const OHOS::AAFwk::WantParams &input, TLVObject &data, TAG tag)
@@ -791,14 +793,20 @@ template <> bool Reading(Runtime &output, TLVObject &data, const TLVHead &head)
                 result = data.Read(output.sdkVersion, headItem);
                 break;
             case static_cast<uint16_t>(TAG::TAG_VISIBILITY):
-                result = data.ReadBasic(visibility, headItem);
+                if (!data.ReadBasic(visibility, headItem) || visibility < VISIBILITY_ALL ||
+                    visibility >= VISIBILITY_BUTT) {
+                    return false;
+                }
+                result = true;
                 output.visibility = static_cast<UDMF::Visibility>(visibility);
                 break;
             case static_cast<uint16_t>(TAG::TAG_APP_ID):
                 result = data.Read(output.appId, headItem);
                 break;
             case static_cast<uint16_t>(TAG::TAG_PERMISSION_POLICY_MODE):
-                result = data.ReadBasic(output.permissionPolicyMode, headItem);
+                result = data.ReadBasic(output.permissionPolicyMode, headItem) &&
+                    (output.permissionPolicyMode == PERMISSION_POLICY_MODE_LEGACY ||
+                    output.permissionPolicyMode == PERMISSION_POLICY_MODE_MASK);
                 break;
             default:
                 result = data.Skip(headItem);
@@ -867,7 +875,9 @@ template <> bool Reading(Privilege &output, TLVObject &data, const TLVHead &head
                 }
                 break;
             default:
-                data.Skip(headItem);
+                if (!data.Skip(headItem)) {
+                    return false;
+                }
         }
     }
     return true;
@@ -1039,9 +1049,7 @@ template <> size_t CountBufferSize(const std::shared_ptr<OHOS::AAFwk::Want> &inp
         LOG_ERROR(UDMF_FRAMEWORK, "Marshalling want error when Count");
         return 0;
     }
-    auto size = parcel.GetDataSize();
-    std::vector<std::uint8_t> val(size);
-    return CountBufferSize(val, data);
+    return data.CountBytes(parcel.GetDataSize());
 }
 
 template <> bool Writing(const std::shared_ptr<OHOS::AAFwk::Want> &input, TLVObject &data, TAG tag)
@@ -1197,7 +1205,9 @@ template <> bool Reading(Summary &output, TLVObject &data, const TLVHead &head)
                 }
                 break;
             default:
-                data.Skip(headItem);
+                if (!data.Skip(headItem)) {
+                    return false;
+                }
         }
     }
     return true;
@@ -1278,7 +1288,9 @@ template <> bool API_EXPORT Reading(DataLoadInfo &output, TLVObject &data, const
                 }
                 break;
             default:
-                data.Skip(headItem);
+                if (!data.Skip(headItem)) {
+                    return false;
+                }
         }
     }
     return true;

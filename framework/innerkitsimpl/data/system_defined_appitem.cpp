@@ -17,6 +17,14 @@
 
 namespace OHOS {
 namespace UDMF {
+static void UpdateStringField(ValueType &value, const char *key, const std::string &field)
+{
+    auto obj = std::get_if<std::shared_ptr<Object>>(&value);
+    if (obj != nullptr && *obj != nullptr) {
+        (*obj)->value_[key] = field;
+    }
+}
+
 SystemDefinedAppItem::SystemDefinedAppItem()
 {
     SetType(SYSTEM_DEFINED_APP_ITEM);
@@ -27,6 +35,9 @@ SystemDefinedAppItem::SystemDefinedAppItem(UDType type, ValueType value) : Syste
     SetType(SYSTEM_DEFINED_APP_ITEM);
     if (std::holds_alternative<std::shared_ptr<Object>>(value)) {
         auto object = std::get<std::shared_ptr<Object>>(value);
+        if (object == nullptr) {
+            return;
+        }
         object->GetValue(APP_ID, appId_);
         object->GetValue(APP_NAME, appName_);
         object->GetValue(APP_ICON_ID, appIconId_);
@@ -42,6 +53,7 @@ SystemDefinedAppItem::SystemDefinedAppItem(UDType type, ValueType value) : Syste
 
 int64_t SystemDefinedAppItem::GetSize()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return static_cast<int64_t>(UnifiedDataUtils::GetDetailsSize(this->details_) + this->appId_.size() +
         this->appName_.size() + this->appIconId_.size() + this->appLabelId_.size() + this->bundleName_.size() +
         this->abilityName_.size()) + GetInnerEntriesSize();
@@ -49,84 +61,85 @@ int64_t SystemDefinedAppItem::GetSize()
 
 std::string SystemDefinedAppItem::GetAppId() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->appId_;
 }
 
 void SystemDefinedAppItem::SetAppId(const std::string &appId)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     this->appId_ = appId;
-    if (std::holds_alternative<std::shared_ptr<Object>>(value_)) {
-        std::get<std::shared_ptr<Object>>(value_)->value_[APP_ID] = appId_;
-    }
+    UpdateStringField(value_, APP_ID, appId_);
 }
 
 std::string SystemDefinedAppItem::GetAppName() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->appName_;
 }
 
 void SystemDefinedAppItem::SetAppName(const std::string &appName)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     this->appName_ = appName;
-    if (std::holds_alternative<std::shared_ptr<Object>>(value_)) {
-        std::get<std::shared_ptr<Object>>(value_)->value_[APP_NAME] = appName_;
-    }
+    UpdateStringField(value_, APP_NAME, appName_);
 }
 
 std::string SystemDefinedAppItem::GetAppIconId() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->appIconId_;
 }
 
 void SystemDefinedAppItem::SetAppIconId(const std::string &appIconId)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     this->appIconId_ = appIconId;
-    if (std::holds_alternative<std::shared_ptr<Object>>(value_)) {
-        std::get<std::shared_ptr<Object>>(value_)->value_[APP_ICON_ID] = appIconId_;
-    }
+    UpdateStringField(value_, APP_ICON_ID, appIconId_);
 }
 
 std::string SystemDefinedAppItem::GetAppLabelId() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->appLabelId_;
 }
 
 void SystemDefinedAppItem::SetAppLabelId(const std::string &appLabelId)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     this->appLabelId_ = appLabelId;
-    if (std::holds_alternative<std::shared_ptr<Object>>(value_)) {
-        std::get<std::shared_ptr<Object>>(value_)->value_[APP_LABEL_ID] = appLabelId_;
-    }
+    UpdateStringField(value_, APP_LABEL_ID, appLabelId_);
 }
 
 std::string SystemDefinedAppItem::GetBundleName() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->bundleName_;
 }
 
 void SystemDefinedAppItem::SetBundleName(const std::string &bundleName)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     this->bundleName_ = bundleName;
-    if (std::holds_alternative<std::shared_ptr<Object>>(value_)) {
-        std::get<std::shared_ptr<Object>>(value_)->value_[BUNDLE_NAME] = bundleName_;
-    }
+    UpdateStringField(value_, BUNDLE_NAME, bundleName_);
 }
 
 std::string SystemDefinedAppItem::GetAbilityName() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->abilityName_;
 }
 
 void SystemDefinedAppItem::SetAbilityName(const std::string &abilityName)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     this->abilityName_ = abilityName;
-    if (std::holds_alternative<std::shared_ptr<Object>>(value_)) {
-        std::get<std::shared_ptr<Object>>(value_)->value_[ABILITY_NAME] = abilityName_;
-    }
+    UpdateStringField(value_, ABILITY_NAME, abilityName_);
 }
 
 void SystemDefinedAppItem::SetItems(UDDetails &details)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     for (auto &item : details) {
         auto* value = std::get_if<std::string>(&item.second);
         if (value == nullptr) {
@@ -155,6 +168,7 @@ void SystemDefinedAppItem::SetItems(UDDetails &details)
 
 UDDetails SystemDefinedAppItem::GetItems()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     UDDetails items;
     items[APP_ID] = GetAppId();
     items[APP_NAME] = GetAppName();
@@ -167,6 +181,7 @@ UDDetails SystemDefinedAppItem::GetItems()
 
 void SystemDefinedAppItem::InitObject()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!std::holds_alternative<std::shared_ptr<Object>>(value_)) {
         auto value = value_;
         value_ = std::make_shared<Object>();

@@ -465,7 +465,8 @@ void TextEmbeddingNapi::GetTextEmbeddingModelCompleteCB(napi_env env, napi_statu
 {
     AIP_HILOGD("Enter");
     AsyncGetTextEmbeddingModelData *modelData = static_cast<AsyncGetTextEmbeddingModelData *>(data);
-    AipNapiUtils::CompleteGetModel(env, modelData->deferred, modelData->ret, g_contexts);
+    AipNapiUtils::CompleteGetModel(env, modelData->deferred, status == napi_ok ? modelData->ret : INNER_ERROR,
+        g_contexts);
     status = napi_delete_async_work(env, modelData->asyncWork);
     if (status != napi_ok) {
         AIP_HILOGE("napi_delete_async_work failed");
@@ -642,10 +643,13 @@ napi_value TextEmbeddingNapi::SplitText(napi_env env, napi_callback_info info)
         ThrowIntelligenceErr(env, PARAM_EXCEPTION, "content property failed");
         return nullptr;
     }
-    int32_t configSize;
-    double configOverlap;
-    AipNapiUtils::TransJsToInt32(env, cfgSize, configSize);
-    AipNapiUtils::TransJsToDouble(env, cfgOverlap, configOverlap);
+    int32_t configSize = 0;
+    double configOverlap = 0;
+    if (!AipNapiUtils::TransJsToInt32(env, cfgSize, configSize) ||
+        !AipNapiUtils::TransJsToDouble(env, cfgOverlap, configOverlap)) {
+        ThrowIntelligenceErr(env, PARAM_EXCEPTION, "Invalid split configuration");
+        return nullptr;
+    }
     AIP_HILOGD("string strArg: %{public}d", configSize);
     AIP_HILOGD("string strArg: %{public}f", configOverlap);
 
@@ -757,20 +761,7 @@ void TextEmbeddingNapi::SplitTextCompleteCB(napi_env env, napi_status status, vo
         }
         napi_reject_deferred(env, splitTextCallbackData->deferred, value);
     } else {
-        status = napi_create_array(env, &value);
-        if (status != napi_ok) {
-            AIP_HILOGE("napi_create_array failed");
-        } else {
-            for (size_t i = 0; i < ret.size(); i++) {
-                napi_value jsStr = nullptr;
-                napi_create_string_utf8(env, ret[i].c_str(), NAPI_AUTO_LENGTH, &jsStr);
-                napi_set_element(env, value, i, jsStr);
-            }
-            status = napi_resolve_deferred(env, splitTextCallbackData->deferred, value);
-            if (status != napi_ok) {
-                AIP_HILOGE("napi_resolve_deferred failed");
-            }
-        }
+        AipNapiUtils::CompleteArray(env, splitTextCallbackData->deferred, ret);
     }
 
     status = napi_delete_async_work(env, splitTextCallbackData->asyncWork);
@@ -819,7 +810,7 @@ napi_value TextEmbeddingNapi::GetEmbedding(napi_env env, napi_callback_info info
 
     napi_valuetype valueType = napi_undefined;
     status = napi_typeof(env, args[ARG_0], &valueType);
-    if (valueType == napi_undefined || valueType == napi_null) {
+    if (status != napi_ok || (valueType != napi_string && valueType != napi_object)) {
         ThrowIntelligenceErr(env, PARAM_EXCEPTION, "param is error");
         return nullptr;
     }
@@ -833,13 +824,9 @@ napi_value TextEmbeddingNapi::GetEmbedding(napi_env env, napi_callback_info info
     }
 
     if (valueType == napi_string) {
-        StringType(env, args[ARG_0], promise, deferred);
+        return StringType(env, args[ARG_0], promise, deferred);
     }
-    if (valueType == napi_object) {
-        ArrayType(env, args[ARG_0], promise, deferred);
-    }
-
-    return promise;
+    return ArrayType(env, args[ARG_0], promise, deferred);
 }
 
 napi_value TextEmbeddingNapi::StringType(napi_env env, napi_value args, napi_value promise, napi_deferred deferred)
@@ -928,20 +915,7 @@ void TextEmbeddingNapi::GetEmbeddingStringCompleteCB(napi_env env, napi_status s
         }
         napi_reject_deferred(env, textStringCallbackData->deferred, value);
     } else {
-        status = napi_create_array(env, &value);
-        if (status != napi_ok) {
-            AIP_HILOGE("napi_create_array failed");
-        } else {
-            for (size_t i = 0; i < ret.size(); i++) {
-                napi_value jsDouble = nullptr;
-                AipNapiUtils::CreateDoubleData(env, static_cast<double>(ret[i]), &jsDouble);
-                napi_set_element(env, value, i, jsDouble);
-            }
-            status = napi_resolve_deferred(env, textStringCallbackData->deferred, value);
-            if (status != napi_ok) {
-                AIP_HILOGE(" napi_resolve_deferred failed");
-            }
-        }
+        AipNapiUtils::CompleteArray(env, textStringCallbackData->deferred, ret);
     }
 
     status = napi_delete_async_work(env, textStringCallbackData->asyncWork);
@@ -1090,25 +1064,7 @@ void TextEmbeddingNapi::GetEmbeddingArrayCompleteCB(napi_env env, napi_status st
         return;
     }
 
-    status = napi_create_array(env, &value);
-    if (status != napi_ok) {
-        AIP_HILOGE("napi_create_array failed");
-    } else {
-        for (size_t i = 0; i < ret.size(); ++i) {
-            napi_value res = nullptr;
-            napi_create_array(env, &res);
-            for (size_t j = 0; j < ret[i].size(); ++j) {
-                napi_value jsDouble = nullptr;
-                napi_create_double(env, static_cast<double>(ret[i][j]), &jsDouble);
-                napi_set_element(env, res, j, jsDouble);
-            }
-            napi_set_element(env, value, i, res);
-        }
-        status = napi_resolve_deferred(env, textArrayCallbackData->deferred, value);
-        if (status != napi_ok) {
-            AIP_HILOGE(" napi_resolve_deferred failed");
-        }
-    }
+    AipNapiUtils::CompleteArray(env, textArrayCallbackData->deferred, ret);
 
     status = napi_delete_async_work(env, textArrayCallbackData->asyncWork);
     if (status != napi_ok) {

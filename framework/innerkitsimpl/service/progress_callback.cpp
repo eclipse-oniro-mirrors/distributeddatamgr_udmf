@@ -45,14 +45,14 @@ void ProgressSignalCallback::HandleProgressSignalValue(MessageParcel &data)
 
     char* end = nullptr;
     errno = 0;
-    uint32_t convertResult = std::strtoul(signalValue.c_str(), &end, BASE_DECIMAL);
-    if (errno == ERANGE || end == signalValue || *end != '\0') {
+    auto convertResult = std::strtoul(signalValue.c_str(), &end, BASE_DECIMAL);
+    if (errno == ERANGE || end == signalValue.c_str() || end != signalValue.c_str() + signalValue.size()) {
         LOG_ERROR(UDMF_CLIENT, "Failed to convert signalValue, signalValue=%{public}s", signalValue.c_str());
         return;
     }
 
     if (convertResult > INT32_MAX) {
-        LOG_ERROR(UDMF_CLIENT, "Signal value exceeds int32_t range, convertResult=%{public}u", convertResult);
+        LOG_ERROR(UDMF_CLIENT, "Signal value exceeds int32_t range, convertResult=%{public}lu", convertResult);
         return;
     }
 
