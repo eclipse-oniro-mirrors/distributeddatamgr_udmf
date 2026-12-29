@@ -55,6 +55,7 @@ config("virtual_entry_metadata_config") {
 }
 
 ohos_static_library("virtual_entry_metadata") {
+  branch_protector_ret = "pac_ret"
   sanitize = {
     cfi = true
     cfi_cross_dso = true
