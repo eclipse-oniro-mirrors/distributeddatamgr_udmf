@@ -16,6 +16,7 @@
 
 #include "udmf_copy_file.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -81,8 +82,10 @@ void UdmfCopyFile::HandleUris(CopyContext &context)
         }
         for (auto &uri : record->GetUris()) {
             std::string srcUri = uri.dfsUri.empty() ? uri.authUri : uri.dfsUri;
-            if (IsDirectory(srcUri, true)) {
-                LOG_ERROR(UDMF_CLIENT, "Source cannot be directory.");
+            const auto path = std::filesystem::path(srcUri.substr(0, srcUri.find('?')));
+            if (path.filename().empty() || path.filename() == "." || srcUri.find('\0') != std::string::npos ||
+                std::find(path.begin(), path.end(), "..") != path.end() || IsDirectory(srcUri, true)) {
+                LOG_ERROR(UDMF_CLIENT, "Invalid copy source or directory.");
                 context.status = E_COPY_FILE_FAILED;
                 continue;
             }
@@ -91,11 +94,12 @@ void UdmfCopyFile::HandleUris(CopyContext &context)
                 LOG_INFO(UDMF_CLIENT, "File has existed, skip.");
                 continue;
             }
-            if (!CopyFile(srcUri, destUri, record, context)) {
+            if (CopyFile(srcUri, destUri, context)) {
+                UpdateUriInfo(destUri, record, uri);
+            } else if (context.status == E_COPY_CANCELED) {
                 LOG_ERROR(UDMF_CLIENT, "copy cancel");
                 return;
             }
-            UpdateUriInfo(destUri, record, uri);
         }
     }
     UnifiedHtmlRecordProcess::RebuildHtmlRecord(*(context.request->data));
@@ -125,7 +129,7 @@ bool UdmfCopyFile::HandleRecord(const std::shared_ptr<UnifiedRecord> &record, Co
         return false;
     }
     std::string srcUri;
-    if (!record->HasFileType(srcUri) && !record->HasType(UtdUtils::GetUtdIdFromUtdEnum(UDType::HTML))) {
+    if (!record->HasFileType(srcUri)) {
         context.processedData->AddRecord(record);
         return true;
     }
@@ -140,11 +144,15 @@ bool UdmfCopyFile::HandleRecord(const std::shared_ptr<UnifiedRecord> &record, Co
         LOG_INFO(UDMF_CLIENT, "File has existed, skip.");
         return true;
     }
-    return CopyFile(srcUri, destFileUri, record, context);
+    if (!CopyFile(srcUri, destFileUri, context)) {
+        return context.status != E_COPY_CANCELED;
+    }
+    record->SetFileUri(destFileUri);
+    context.processedData->AddRecord(record);
+    return true;
 }
 
-bool UdmfCopyFile::CopyFile(const std::string &srcUri, const std::string &destFileUri,
-                            const std::shared_ptr<UnifiedRecord> &record, CopyContext &context)
+bool UdmfCopyFile::CopyFile(const std::string &srcUri, const std::string &destFileUri, CopyContext &context)
 {
     auto progress = std::make_shared<FileProgress>(context);
     std::weak_ptr<FileProgress> weak = progress;
@@ -169,12 +177,9 @@ bool UdmfCopyFile::CopyFile(const std::string &srcUri, const std::string &destFi
     auto status = progress->Finish(ret);
     if (status != E_OK) {
         context.status = status;
-        return status != E_COPY_CANCELED;
+        return false;
     }
-
     context.finishSize += progress->fileSize;
-    record->SetFileUri(destFileUri);
-    context.processedData->AddRecord(record);
     return true;
 }
 

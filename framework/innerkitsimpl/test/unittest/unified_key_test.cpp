@@ -49,6 +49,13 @@ void UnifiedKeyTest::TearDown()
 {
 }
 
+HWTEST_F(UnifiedKeyTest, RejectNonAsciiSegments, TestSize.Level1)
+{
+    EXPECT_TRUE(UnifiedKey("udmf://drag/com.example/ABC_123").IsValid());
+    EXPECT_FALSE(UnifiedKey("udmf://drag/com.example/ABC\xff").IsValid());
+    EXPECT_FALSE(UnifiedKey("udmf://drag/com.\xff/ABC_123").IsValid());
+}
+
 /**
 * @tc.name: UnifiedKey001
 * @tc.desc: Normal testcase of UnifiedKey

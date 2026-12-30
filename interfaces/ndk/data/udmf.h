@@ -827,7 +827,7 @@ int OH_UdmfRecord_GetContentForm(OH_UdmfRecord* pThis, OH_UdsContentForm* conten
  * @see OH_UdmfRecord OH_UdmfRecordProvider Udmf_ErrCode.
  * @since 13
  */
-int OH_UdmfRecord_SetProvider(OH_UdmfRecord* pThis, const char* const* types, unsigned int count,
+int OH_UdmfRecord_SetProvider(OH_UdmfRecord* pThis, const char* const * types, unsigned int count,
     OH_UdmfRecordProvider* provider);
 
 /**

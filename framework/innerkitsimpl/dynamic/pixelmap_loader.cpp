@@ -17,7 +17,7 @@
 #include "pixelmap_loader.h"
 
 #include <dlfcn.h>
-#include <thread>
+#include <mutex>
 #include "logger.h"
 #include "pixel_map.h"
 
@@ -30,14 +30,14 @@ static constexpr const char* ENCODE_TLV = "EncodeTlv";
 static constexpr const char* GET_PIXEL_MAP_FROM_RAW_DATA = "GetPixelMapFromRawData";
 static constexpr const char* PARSE_INFO_FROM_PIXEL_MAP = "ParseInfoFromPixelMap";
 
-std::weak_ptr<void> PixelMapLoader::SoAutoUnloadManager::weakHandler_;
-std::mutex PixelMapLoader::SoAutoUnloadManager::mutex_;
-
 std::shared_ptr<void> PixelMapLoader::SoAutoUnloadManager::GetHandler()
 {
+    // Keep the cache local when the loader is linked into both an executable and a shared library.
+    static std::mutex mutex;
+    static std::weak_ptr<void> weakHandler;
     {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (auto real = weakHandler_.lock()) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (auto real = weakHandler.lock()) {
             return real;
         }
     }
@@ -54,11 +54,11 @@ std::shared_ptr<void> PixelMapLoader::SoAutoUnloadManager::GetHandler()
     std::shared_ptr<void> sp(rawHandler, deleter);
 
     {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (auto existed = weakHandler_.lock()) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (auto existed = weakHandler.lock()) {
             return existed;
         }
-        weakHandler_ = sp;
+        weakHandler = sp;
         return sp;
     }
 }

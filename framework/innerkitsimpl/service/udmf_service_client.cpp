@@ -167,7 +167,7 @@ int32_t UdmfServiceClient::GetBatchData(const QueryOption &query, std::vector<Un
 {
     LOG_DEBUG(UDMF_SERVICE, "start, tag: intention = %{public}d, key = %{public}s", query.intention, query.key.c_str());
     auto find = UD_INTENTION_MAP.find(query.intention);
-    std::string intention = find == UD_INTENTION_MAP.end() ? intention : find->second;
+    std::string intention = find == UD_INTENTION_MAP.end() ? std::string() : find->second;
     UnifiedKey key(query.key);
     if (!key.IsValid() && !UnifiedDataUtils::IsValidOptionsNonDrag(key, intention)) {
         LOG_ERROR(UDMF_SERVICE, "invalid option, query.key: %{public}s, intention: %{public}s", query.key.c_str(),
@@ -227,7 +227,7 @@ int32_t UdmfServiceClient::DeleteData(const QueryOption &query, std::vector<Unif
 {
     LOG_DEBUG(UDMF_SERVICE, "start, tag: intention = %{public}d, key = %{public}s", query.intention, query.key.c_str());
     auto find = UD_INTENTION_MAP.find(query.intention);
-    std::string intention = find == UD_INTENTION_MAP.end() ? intention : find->second;
+    std::string intention = find == UD_INTENTION_MAP.end() ? std::string() : find->second;
     UnifiedKey key(query.key);
     if (!key.IsValid() && !UnifiedDataUtils::IsValidOptionsNonDrag(key, intention)) {
         LOG_ERROR(UDMF_SERVICE, "invalid option, query.key: %{public}s, intention: %{public}s", query.key.c_str(),

@@ -47,6 +47,37 @@ void UnifiedMetaTest::SetUpTestCase()
 {
 }
 
+HWTEST_F(UnifiedMetaTest, SizeRejectsCyclesAndAllowsSharedChildren, TestSize.Level1)
+{
+    auto root = std::make_shared<Object>();
+    auto child = std::make_shared<Object>();
+    child->value_["text"] = std::string("abc");
+    root->value_["first"] = child;
+    root->value_["second"] = child;
+    EXPECT_EQ(ObjectUtils::GetObjectValueSize(root, false), 6);
+    child->value_["parent"] = root;
+    EXPECT_GT(ObjectUtils::GetObjectValueSize(root, false), UnifiedData::MAX_DATA_SIZE);
+    child->value_.erase("parent");
+}
+
+HWTEST_F(UnifiedMetaTest, ObjectSizeDepthBoundary, TestSize.Level1)
+{
+    auto root = std::make_shared<Object>();
+    auto leaf = root;
+    constexpr int maxDepth = 512;
+    for (int depth = 1; depth < maxDepth; ++depth) {
+        auto next = std::make_shared<Object>();
+        leaf->value_["child"] = next;
+        leaf = next;
+    }
+    leaf->value_["text"] = std::string("abc");
+    EXPECT_EQ(ObjectUtils::GetObjectValueSize(root, false), 3);
+    leaf->value_["child"] = std::make_shared<Object>();
+    EXPECT_GT(ObjectUtils::GetObjectValueSize(root, false), UnifiedData::MAX_DATA_SIZE);
+    leaf->value_.erase("child");
+    EXPECT_EQ(ObjectUtils::GetObjectValueSize(root, false), 3);
+}
+
 void UnifiedMetaTest::TearDownTestCase()
 {
 }

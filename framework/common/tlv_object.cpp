@@ -15,29 +15,11 @@
 
 #define LOG_TAG "TlvObject"
 #include "tlv_object.h"
+#include <algorithm>
 #include "logger.h"
 
 namespace OHOS {
 namespace UDMF {
-RecursiveGuard::RecursiveGuard()
-{
-    depth_++;
-}
-
-RecursiveGuard::~RecursiveGuard()
-{
-    depth_--;
-}
-
-bool RecursiveGuard::IsValid() const
-{
-    if (depth_ <= MAX_DEPTH) {
-        return true;
-    }
-    LOG_ERROR(UDMF_SERVICE, "RecursiveGuard is invalid!");
-    return false;
-}
-
 TLVObject::TLVObject(std::vector<std::uint8_t> &buffer)
 {
     total_ += buffer.size();
@@ -145,7 +127,7 @@ size_t TLVObject::Count(const void *value)
 
 bool TLVObject::Write(TAG tag, const std::string &value)
 {
-    if (!HasExpectBuffer(sizeof(TLVHead) + value.size())) {
+    if (!PrepareWrite(sizeof(TLVHead) + value.size())) {
         LOG_ERROR(UDMF_FRAMEWORK, "Has no enough buffer in tlv write. tag=%{public}hu, value's size=%{public}zu", tag,
             value.size());
         return false;
@@ -183,7 +165,7 @@ bool TLVObject::Read(std::string &value, const TLVHead &head)
 
 bool TLVObject::Write(TAG tag, const std::vector<uint8_t> &value)
 {
-    if (!HasExpectBuffer(sizeof(TLVHead) + value.size())) {
+    if (!PrepareWrite(sizeof(TLVHead) + value.size())) {
         LOG_ERROR(UDMF_FRAMEWORK, "Has no enough buffer in tlv write u8 vector. tag=%{public}hu", tag);
         return false;
     }
@@ -249,11 +231,10 @@ size_t TLVObject::CountHead()
 
 bool TLVObject::WriteHead(uint16_t tag, uint32_t len)
 {
-    if (!HasExpectBuffer(sizeof(TLVHead))) {
+    if (!PrepareWrite(sizeof(TLVHead))) {
         LOG_ERROR(UDMF_FRAMEWORK, "Has no enough buffer in tlv write head. tag=%{public}hu", tag);
         return false;
     }
-    PrepareBufferForFile(sizeof(TLVHead));
     auto tlvHead = reinterpret_cast<TLVHead *>(GetStartCursor());
     tlvHead->tag = HostToNet(tag);
     tlvHead->len = HostToNet(len);
@@ -286,11 +267,10 @@ bool TLVObject::ReadHead(TLVHead &head)
     auto startCursor = GetStartCursor();
     const auto *pHead = reinterpret_cast<const TLVHead *>(startCursor);
     auto len = NetToHost(pHead->len);
-    if (file_ == nullptr) {
-        if (!HasExpectBuffer(len + sizeof(TLVHead))) {
-            LOG_ERROR(UDMF_FRAMEWORK, "Has no enough buffer in tlv read head and len. tag=%{public}hu", head.tag);
-            return false;
-        }
+    const size_t available = file_ == nullptr ? buffer_->size() : total_;
+    if (len > available - cursor_ - sizeof(TLVHead)) {
+        LOG_ERROR(UDMF_FRAMEWORK, "Insufficient bytes for TLV value");
+        return false;
     }
 
     head.tag = NetToHost(pHead->tag);
@@ -301,12 +281,11 @@ bool TLVObject::ReadHead(TLVHead &head)
 
 bool TLVObject::Skip(TLVHead &head)
 {
-    if (file_ != nullptr) {
-        cursor_ += head.len;
-        return fseek(file_, head.len * sizeof(uint8_t), SEEK_CUR) == 0;
-    }
-    if (total_ < head.len || total_ - head.len < cursor_) {
+    if (cursor_ > total_ || head.len > total_ - cursor_) {
         LOG_ERROR(UDMF_FRAMEWORK, "Has no enough buffer in tlv skip. tag=%{public}hu", head.tag);
+        return false;
+    }
+    if (file_ != nullptr && fseek(file_, head.len, SEEK_CUR) != 0) {
         return false;
     }
     cursor_ += head.len;
@@ -318,19 +297,26 @@ bool TLVObject::HasExpectBuffer(const uint32_t expectLen) const
     if (buffer_ == nullptr) {
         return false;
     }
+    const size_t available = file_ == nullptr ? buffer_->size() : total_;
+    if (cursor_ > available || expectLen > available - cursor_) {
+        return false;
+    }
     if (file_ != nullptr) {
         buffer_->resize(expectLen);
-        return true;
     }
-    return buffer_->size() >= cursor_ && buffer_->size() - cursor_ >= expectLen;
+    return true;
 }
 
-void TLVObject::PrepareBufferForFile(size_t size)
+bool TLVObject::PrepareWrite(size_t size)
 {
+    if (buffer_ == nullptr) {
+        return false;
+    }
     if (file_ == nullptr) {
-        return;
+        return cursor_ <= buffer_->size() && size <= buffer_->size() - cursor_;
     }
     buffer_->resize(size);
+    return true;
 }
 
 std::uint8_t *TLVObject::GetStartCursor()
@@ -352,6 +338,7 @@ bool TLVObject::SaveBufferToFile()
         LOG_ERROR(UDMF_FRAMEWORK, "fwrite error!");
         return false;
     }
+    total_ = std::max(total_, cursor_);
     return true;
 }
 

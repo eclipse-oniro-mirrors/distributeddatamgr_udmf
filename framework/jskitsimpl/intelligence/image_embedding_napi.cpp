@@ -251,6 +251,7 @@ void ImageEmbeddingNapi::GetImgEmbeddingModelExecutionCB(napi_env env, void *dat
     AsyncGetImageEmbeddingModelData *modelData = static_cast<AsyncGetImageEmbeddingModelData *>(data);
     if (modelData->manager == nullptr) {
         AIP_HILOGE("pAipManager is nullptr");
+        modelData->ret = INNER_ERROR;
         return;
     }
     auto config = modelData->config;
@@ -262,7 +263,8 @@ void ImageEmbeddingNapi::GetImgEmbeddingModelCompleteCB(napi_env env, napi_statu
 {
     AIP_HILOGD("Enter");
     AsyncGetImageEmbeddingModelData *modelData = static_cast<AsyncGetImageEmbeddingModelData *>(data);
-    AipNapiUtils::CompleteGetModel(env, modelData->deferred, modelData->ret, g_contexts);
+    AipNapiUtils::CompleteGetModel(env, modelData->deferred, status == napi_ok ? modelData->ret : INNER_ERROR,
+        g_contexts);
     status = napi_delete_async_work(env, modelData->asyncWork);
     if (status != napi_ok) {
         AIP_HILOGE("napi_delete_async_work failed");
@@ -383,20 +385,7 @@ void ImageEmbeddingNapi::GetEmbeddingCompleteCB(napi_env env, napi_status status
         }
         napi_reject_deferred(env, imageCallbackData->deferred, value);
     } else {
-        status = napi_create_array(env, &value);
-        if (status != napi_ok) {
-            AIP_HILOGE("napi_create_array failed");
-        } else {
-            for (size_t i = 0; i < ret.size(); i++) {
-                napi_value jsDouble = nullptr;
-                AipNapiUtils::CreateDoubleData(env, static_cast<double>(ret[i]), &jsDouble);
-                napi_set_element(env, value, i, jsDouble);
-            }
-            status = napi_resolve_deferred(env, imageCallbackData->deferred, value);
-            if (status != napi_ok) {
-                AIP_HILOGE(" napi_resolve_deferred failed");
-            }
-        }
+        AipNapiUtils::CompleteArray(env, imageCallbackData->deferred, ret);
     }
 
     status = napi_delete_async_work(env, imageCallbackData->asyncWork);

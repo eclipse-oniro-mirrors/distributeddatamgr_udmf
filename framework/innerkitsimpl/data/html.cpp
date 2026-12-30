@@ -64,17 +64,20 @@ Html::Html(UDType type, ValueType value) : Text(type, value)
 
 int64_t Html::GetSize()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return static_cast<int64_t>(UnifiedDataUtils::GetDetailsSize(this->details_) + this->htmlContent_.size() +
         this->plainContent_.size()) + GetInnerEntriesSize();
 }
 
 std::string Html::GetHtmlContent() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->htmlContent_;
 }
 
 void Html::SetHtmlContent(const std::string &htmlContent)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (htmlContent.length() >= MAX_TEXT_LEN) {
         LOG_ERROR(UDMF_KITS_INNER, "htmlContent is too long, htmlContent.length:%{public}zu", htmlContent.length());
         return;
@@ -90,11 +93,13 @@ void Html::SetHtmlContent(const std::string &htmlContent)
 
 std::string Html::GetPlainContent() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->plainContent_;
 }
 
 void Html::SetPlainContent(const std::string &plainContent)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (plainContent.length() >= MAX_TEXT_LEN) {
         LOG_ERROR(UDMF_KITS_INNER, "plainContent is too long, plainContent.length:%{public}zu", plainContent.length());
         return;
@@ -110,6 +115,7 @@ void Html::SetPlainContent(const std::string &plainContent)
 
 void Html::InitObject()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!std::holds_alternative<std::shared_ptr<Object>>(value_)) {
         auto value = value_;
         value_ = std::make_shared<Object>();
@@ -130,11 +136,13 @@ void Html::InitObject()
 
 uint32_t Html::GetUriAuthorizationPolicyMask() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return uriAuthorizationPolicyMask_;
 }
 
 void Html::SetUriAuthorizationPolicyMask(uint32_t uriAuthorizationPolicyMask)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     hasUriAuthorizationPolicyMask_ = true;
     uriAuthorizationPolicyMask_ = UriPermissionUtil::NormalizeMask(uriAuthorizationPolicyMask);
     if (std::holds_alternative<std::shared_ptr<Object>>(value_)) {

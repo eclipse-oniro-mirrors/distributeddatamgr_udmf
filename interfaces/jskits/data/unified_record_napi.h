@@ -46,8 +46,8 @@ private:
     static void Destructor(napi_env env, void *nativeObject, void *finalize_hint);
     static UnifiedRecordNapi *GetUnifiedRecord(
         napi_env env, napi_callback_info info, std::shared_ptr<ContextBase> ctxt);
-    static void GetNativeValue(napi_env env, std::string type, napi_value valueNapi, ValueType &value);
-    static void ProcessNapiObject(napi_env env, std::string type, napi_value valueNapi, ValueType &value);
+    static napi_status GetNativeValue(napi_env env, std::string type, napi_value valueNapi, ValueType &value);
+    static napi_status ProcessNapiObject(napi_env env, std::string type, napi_value valueNapi, ValueType &value);
 };
 } // namespace UDMF
 } // namespace OHOS

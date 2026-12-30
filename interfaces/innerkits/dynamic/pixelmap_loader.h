@@ -52,9 +52,6 @@ private:
     class SoAutoUnloadManager {
     public:
         static std::shared_ptr<void> GetHandler();
-    private:
-        static std::weak_ptr<void> weakHandler_;
-        static std::mutex mutex_;
     };
 
     std::shared_ptr<void> handler_;

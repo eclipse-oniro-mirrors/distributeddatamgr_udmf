@@ -47,6 +47,9 @@ SystemDefinedPixelMap::SystemDefinedPixelMap(UDType type, ValueType value) : Sys
         ParseInfoFromPixelMap(pixelMap);
     } else if (std::holds_alternative<std::shared_ptr<Object>>(value)) {
         auto object = std::get<std::shared_ptr<Object>>(value);
+        if (object == nullptr) {
+            return;
+        }
         auto it = object->value_.find(PIXEL_MAP);
         if (it == object->value_.end()) {
             return;
@@ -62,20 +65,26 @@ SystemDefinedPixelMap::SystemDefinedPixelMap(UDType type, ValueType value) : Sys
 
 int64_t SystemDefinedPixelMap::GetSize()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return static_cast<int64_t>(UnifiedDataUtils::GetDetailsSize(this->details_) + rawData_.size()) +
         GetInnerEntriesSize();
 }
 
 std::vector<uint8_t> SystemDefinedPixelMap::GetRawData() const
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return this->rawData_;
 }
 
 void SystemDefinedPixelMap::SetRawData(const std::vector<uint8_t> &rawData)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     this->rawData_ = rawData;
     if (std::holds_alternative<std::shared_ptr<Object>>(value_)) {
         auto object = std::get<std::shared_ptr<Object>>(value_);
+        if (object == nullptr) {
+            return;
+        }
         auto pixelMap = GetPixelMapFromRawData();
         if (pixelMap == nullptr) {
             LOG_ERROR(UDMF_KITS_INNER, "Get pixelMap from rawData fail!");
@@ -88,6 +97,7 @@ void SystemDefinedPixelMap::SetRawData(const std::vector<uint8_t> &rawData)
 
 void SystemDefinedPixelMap::InitObject()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!std::holds_alternative<std::shared_ptr<Object>>(value_)) {
         auto value = value_;
         value_ = std::make_shared<Object>();
@@ -107,6 +117,7 @@ void SystemDefinedPixelMap::InitObject()
 
 std::shared_ptr<OHOS::Media::PixelMap> SystemDefinedPixelMap::GetPixelMapFromRawData()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (rawData_.empty()) {
         LOG_WARN(UDMF_KITS_INNER, "No RawData");
         return nullptr;

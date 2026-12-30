@@ -33,6 +33,11 @@ std::string FlexibleType::EscapeStr(const std::string &chs)
 
 bool FlexibleType::ParseFlexibleUtd(const std::string &typeId, TypeDescriptorCfg &flexibleTypeDescriptorCfg)
 {
+    // Allow all three generated attributes including separators and Base32 expansion.
+    constexpr size_t maxEncodedSize = 2 * (MAX_TYPE_SIZE + 3) * INVALID_BUT + sizeof("flex.z");
+    if (typeId.size() > maxEncodedSize) {
+        return false;
+    }
     flexibleTypeDescriptorCfg.typeId = typeId;
     std::string flexibleUtd = typeId;
     std::string flexibleFlag = FLEXIBLE_TYPE_FLAG;

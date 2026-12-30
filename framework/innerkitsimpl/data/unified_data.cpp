@@ -45,6 +45,9 @@ int64_t UnifiedData::GetSize()
 {
     int64_t totalSize = 0;
     for (const auto &record : this->records_) {
+        if (record == nullptr) {
+            continue;
+        }
         totalSize += record->GetSize() + record->GetValidatedHtmlUrisSize();
     }
     return totalSize;
@@ -195,8 +198,9 @@ bool UnifiedData::IsValid()
         LOG_ERROR(UDMF_FRAMEWORK, "Empty data without any record!");
         return false;
     }
-    if (this->GetSize() > MAX_DATA_SIZE) {
-        LOG_ERROR(UDMF_FRAMEWORK, "Exceeded data limit, UnifiedData size: %{public}" PRId64 " !", this->GetSize());
+    const auto size = GetSize();
+    if (size > MAX_DATA_SIZE) {
+        LOG_ERROR(UDMF_FRAMEWORK, "Exceeded data limit, UnifiedData size: %{public}" PRId64 " !", size);
         return false;
     }
     return true;

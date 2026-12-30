@@ -339,6 +339,7 @@ void UnifiedRecord::SetEntryGetter(
     const std::vector<std::string> &utdIds,
     const std::shared_ptr<EntryGetter> &entryGetter)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     for (auto const &utdId : utdIds) {
         if (HasType(utdId)) {
             LOG_WARN(UDMF_FRAMEWORK, "already has the utdId: %{public}s", utdId.c_str());
@@ -346,7 +347,6 @@ void UnifiedRecord::SetEntryGetter(
         }
         AddEntry(utdId, ValueType());
     }
-    std::lock_guard<std::recursive_mutex> lock(mutex_);
     entryGetter_ = entryGetter;
 }
 
@@ -375,11 +375,11 @@ void UnifiedRecord::InitObject()
 
 bool UnifiedRecord::HasFileType(std::string &fileUri)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     fileUri.clear();
     auto value = GetOriginValue();
     if (std::holds_alternative<std::shared_ptr<Object>>(value)) {
         auto obj = std::get<std::shared_ptr<Object>>(value);
-        std::lock_guard<std::recursive_mutex> lock(mutex_);
         if (obj != nullptr && obj->value_.find(ORI_URI) != obj->value_.end()) {
             obj->GetValue(ORI_URI, fileUri);
         }
@@ -390,7 +390,6 @@ bool UnifiedRecord::HasFileType(std::string &fileUri)
             return false;
         }
         auto obj = std::get<std::shared_ptr<Object>>(value);
-        std::lock_guard<std::recursive_mutex> lock(mutex_);
         if (obj != nullptr && obj->value_.find(ORI_URI) != obj->value_.end()) {
             obj->GetValue(ORI_URI, fileUri);
         }
@@ -417,20 +416,19 @@ bool UnifiedRecord::HasFileType(std::string &fileUri)
 void UnifiedRecord::SetFileUri(const std::string &fileUri)
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    if (std::holds_alternative<std::shared_ptr<Object>>(GetOriginValue())) {
-        auto obj = std::get<std::shared_ptr<Object>>(GetOriginValue());
-        obj->value_[ORI_URI] = fileUri;
-    } else if (std::find(std::begin(FILE_TYPES), std::end(FILE_TYPES), GetType()) != std::end(FILE_TYPES)) {
-        InitObject();
-        if (!std::holds_alternative<std::shared_ptr<Object>>(GetOriginValue())) {
-            LOG_ERROR(UDMF_FRAMEWORK, "Record object init failed.");
+    if (!std::holds_alternative<std::shared_ptr<Object>>(value_)) {
+        if (std::find(std::begin(FILE_TYPES), std::end(FILE_TYPES), dataType_) == std::end(FILE_TYPES)) {
+            LOG_ERROR(UDMF_FRAMEWORK, "Record has no uri.");
             return;
         }
-        auto obj = std::get<std::shared_ptr<Object>>(GetOriginValue());
-        obj->value_[ORI_URI] = fileUri;
-    } else {
-        LOG_ERROR(UDMF_FRAMEWORK, "Record has no uri.");
+        InitObject();
     }
+    auto obj = std::get_if<std::shared_ptr<Object>>(&value_);
+    if (obj == nullptr || *obj == nullptr) {
+        LOG_ERROR(UDMF_FRAMEWORK, "Record object init failed.");
+        return;
+    }
+    (*obj)->value_[ORI_URI] = fileUri;
 }
 
 std::vector<UriInfo> UnifiedRecord::GetUris() const

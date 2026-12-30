@@ -1243,6 +1243,10 @@ HWTEST_F(UDMFTest, OH_Udmf_SetPropertiesAuthPermission001, TestSize.Level1)
     EXPECT_EQ(UriPermissionUtil::ToMask(properties->properties_->uriAuthorizationPolicies),
         static_cast<uint32_t>(UDMF_PERM_READ | UDMF_PERM_PERSIST));
 
+    EXPECT_EQ(OH_UdmfProperty_SetAuthPermission(properties, 1 << 3), UDMF_E_INVALID_PARAM);
+    EXPECT_EQ(UriPermissionUtil::ToMask(properties->properties_->uriAuthorizationPolicies),
+        static_cast<uint32_t>(UDMF_PERM_READ | UDMF_PERM_PERSIST));
+
     result = OH_UdmfProperty_SetAuthPermission(properties, UDMF_PERM_NONE);
     EXPECT_EQ(UDMF_E_OK, result);
     EXPECT_EQ(UriPermissionUtil::ToMask(properties->properties_->uriAuthorizationPolicies),
@@ -1843,6 +1847,7 @@ HWTEST_F(UDMFTest, OH_UdmfRecordProvider_SetData002, TestSize.Level1)
     int res1 = OH_UdmfRecordProvider_SetData(provider, context, GetDataCallbackFunc, nullptr);
     EXPECT_EQ(provider->context, nullptr);
     EXPECT_EQ(provider->finalize, nullptr);
+    EXPECT_EQ(provider->callback, nullptr);
     EXPECT_EQ(res1, UDMF_E_INVALID_PARAM);
 
     int res2 = OH_UdmfRecordProvider_SetData(nullptr, context, GetDataCallbackFunc, nullptr);
@@ -4179,9 +4184,9 @@ HWTEST_F(UDMFTest, OH_UdmfOptions_GetVisibility002, TestSize.Level1)
 HWTEST_F(UDMFTest, OH_UdmfOptions_SetVisibility001, TestSize.Level1)
 {
     OH_UdmfOptions* options = OH_UdmfOptions_Create();
-    Udmf_Visibility testVisibility = UDMF_ALL;
-    int setRes = OH_UdmfOptions_SetVisibility(options, testVisibility);
-    EXPECT_EQ(setRes, UDMF_E_OK);
+    EXPECT_EQ(OH_UdmfOptions_SetVisibility(options, UDMF_OWN_PROCESS), UDMF_E_OK);
+    EXPECT_EQ(OH_UdmfOptions_Reset(options), UDMF_E_OK);
+    EXPECT_EQ(OH_UdmfOptions_GetVisibility(options), UDMF_ALL);
     OH_UdmfOptions_Destroy(options);
 }
 
@@ -4459,11 +4464,9 @@ HWTEST_F(UDMFTest, DestroyUnifiedRecordArray001, TestSize.Level1)
     EXPECT_EQ(recordCount, 1);
     EXPECT_EQ(unifiedData->recordsCount, 1);
     EXPECT_NE(getRecords[0], nullptr);
-    getRecords[0]->recordDataLen = 1;
-    getRecords[0]->recordData = new (std::nothrow) unsigned char[getRecords[0]->recordDataLen];
+    getRecords[0]->entryCache["type"] = {1};
     unifiedData->records = getRecords;
     OH_UdmfData_Destroy(unifiedData);
-    EXPECT_EQ(unifiedData->recordsCount, 0);
 }
 
 /**
@@ -4473,52 +4476,23 @@ HWTEST_F(UDMFTest, DestroyUnifiedRecordArray001, TestSize.Level1)
  */
 HWTEST_F(UDMFTest, OH_UDMF_GetDataElementAt001, TestSize.Level1)
 {
-    OH_UdsPlainText* plain_text = OH_UdsPlainText_Create();
-    ASSERT_NE(plain_text, nullptr);
-    OH_UdsHyperlink* hyperlink = OH_UdsHyperlink_Create();
-    ASSERT_NE(hyperlink, nullptr);
-    OH_UdmfRecord* record = OH_UdmfRecord_Create();
-    OH_UdmfRecord_AddPlainText(record, plain_text);
-    OH_UdmfRecord* hyRecord = OH_UdmfRecord_Create();
-    OH_UdmfRecord_AddHyperlink(hyRecord, hyperlink);
-    OH_UdmfData* data = OH_UdmfData_Create();
-    OH_UdmfData_AddRecord(data, record);
-    OH_UdmfData* data1 = OH_UdmfData_Create();
-    OH_UdmfData_AddRecord(data1, hyRecord);
-    OH_UdmfOptions* options = OH_UdmfOptions_Create();
-    options->intention = UDMF_INTENTION_DATA_HUB;
-    char key[UDMF_KEY_BUFFER_LEN];
-    int setRes = OH_Udmf_SetUnifiedDataByOptions(options, data, key, UDMF_KEY_BUFFER_LEN);
-    EXPECT_EQ(setRes, UDMF_E_OK);
-    setRes = OH_Udmf_SetUnifiedDataByOptions(options, data1, key, UDMF_KEY_BUFFER_LEN);
-    EXPECT_EQ(setRes, UDMF_E_OK);
-    unsigned int dataSize = 0;
-    OH_UdmfData* dataArray = nullptr;
-    int getRes = OH_Udmf_GetUnifiedDataByOptions(options, &dataArray, &dataSize);
-    EXPECT_EQ(getRes, UDMF_E_OK);
-    EXPECT_NE(dataArray, nullptr);
-    EXPECT_EQ(dataSize, 2);
+    OH_UdmfData entries[2];
+    entries[0].unifiedData_ = std::make_shared<UnifiedData>();
+    entries[0].unifiedData_->AddRecord(std::make_shared<UnifiedRecord>(UDType::PLAIN_TEXT));
+    entries[1].unifiedData_ = std::make_shared<UnifiedData>();
+    entries[1].unifiedData_->AddRecord(std::make_shared<UnifiedRecord>(UDType::HYPERLINK));
+
     EXPECT_EQ(OH_UDMF_GetDataElementAt(nullptr, 0), nullptr);
-    auto readData = OH_UDMF_GetDataElementAt(&dataArray, 0);
-    EXPECT_NE(readData, nullptr);
-    EXPECT_TRUE(OH_UdmfData_HasType(readData, UDMF_META_PLAIN_TEXT));
-    readData = OH_UDMF_GetDataElementAt(&dataArray, 1);
-    EXPECT_NE(readData, nullptr);
-    EXPECT_TRUE(OH_UdmfData_HasType(readData, UDMF_META_HYPERLINK));
-    unsigned int dataSize1 = 0;
-    OH_UdmfData* dataArray1 = nullptr;
-    int deleteRes = OH_Udmf_DeleteUnifiedData(options, &dataArray1, &dataSize1);
-    EXPECT_EQ(deleteRes, UDMF_E_OK);
-    EXPECT_NE(dataArray1, nullptr);
-    OH_Udmf_DestroyDataArray(&dataArray, dataSize);
-    OH_Udmf_DestroyDataArray(&dataArray1, dataSize1);
-    OH_UdmfOptions_Destroy(options);
-    OH_UdsPlainText_Destroy(plain_text);
-    OH_UdsHyperlink_Destroy(hyperlink);
-    OH_UdmfRecord_Destroy(record);
-    OH_UdmfRecord_Destroy(hyRecord);
-    OH_UdmfData_Destroy(data);
-    OH_UdmfData_Destroy(data1);
+    OH_UdmfData* emptyArray = nullptr;
+    EXPECT_EQ(OH_UDMF_GetDataElementAt(&emptyArray, 0), nullptr);
+
+    OH_UdmfData* dataArray = entries;
+    auto first = OH_UDMF_GetDataElementAt(&dataArray, 0);
+    ASSERT_EQ(first, &entries[0]);
+    EXPECT_TRUE(OH_UdmfData_HasType(first, UDMF_META_PLAIN_TEXT));
+    auto second = OH_UDMF_GetDataElementAt(&dataArray, 1);
+    ASSERT_EQ(second, &entries[1]);
+    EXPECT_TRUE(OH_UdmfData_HasType(second, UDMF_META_HYPERLINK));
 }
 
 /**
@@ -4658,7 +4632,7 @@ HWTEST_F(UDMFTest, OH_UdmfDataLoadInfo_SetType_MaxTypeCount002, TestSize.Level1)
 
 /**
  * @tc.name: OH_UdmfRecord_GetGeneralEntry_CacheConsistency001
- * @tc.desc: Cached recordDataLen should remain correct when switching between different typeIds
+ * @tc.desc: Cached data and length should remain correct when switching between different typeIds
  * @tc.type: FUNC
  */
 HWTEST_F(UDMFTest, OH_UdmfRecord_GetGeneralEntry_CacheConsistency001, TestSize.Level1)
@@ -4687,6 +4661,8 @@ HWTEST_F(UDMFTest, OH_UdmfRecord_GetGeneralEntry_CacheConsistency001, TestSize.L
     getRes = OH_UdmfRecord_GetGeneralEntry(record, typeId2, &getEntry2, &getCount2);
     EXPECT_EQ(getRes, UDMF_E_OK);
     EXPECT_EQ(getCount2, count2);
+    ASSERT_EQ(record->entryCache.count(typeId1), 1u);
+    EXPECT_EQ(record->entryCache.at(typeId1).data(), getEntry1);
 
     unsigned int getCount1Again = 0;
     unsigned char *getEntry1Again = nullptr;
@@ -4694,20 +4670,26 @@ HWTEST_F(UDMFTest, OH_UdmfRecord_GetGeneralEntry_CacheConsistency001, TestSize.L
     EXPECT_EQ(getRes, UDMF_E_OK);
     EXPECT_EQ(getCount1Again, count1);
     EXPECT_TRUE(memcmp(getEntry1Again, entry1, count1) == 0);
+    EXPECT_EQ(getEntry1Again, getEntry1);
+
+    ASSERT_EQ(OH_UdmfRecord_AddGeneralEntry(record, typeId1, entry2, count2), UDMF_E_OK);
+    ASSERT_EQ(OH_UdmfRecord_GetGeneralEntry(record, typeId1, &getEntry1Again, &getCount1Again), UDMF_E_OK);
+    ASSERT_EQ(getCount1Again, count2);
+    EXPECT_EQ(memcmp(getEntry1Again, entry2, count2), 0);
+    EXPECT_EQ(record->entryCache.at(typeId2).data(), getEntry2);
 
     OH_UdmfRecord_Destroy(record);
 }
 
 /**
  * @tc.name: OH_UdmfRecord_GetGeneralEntry_RecordDataInvariant001
- * @tc.desc: When recordData is nullptr, recordDataLen should always be 0
+ * @tc.desc: A successful read populates the cache for that type
  * @tc.type: FUNC
  */
 HWTEST_F(UDMFTest, OH_UdmfRecord_GetGeneralEntry_RecordDataInvariant001, TestSize.Level1)
 {
     OH_UdmfRecord *record = OH_UdmfRecord_Create();
-    EXPECT_EQ(record->recordData, nullptr);
-    EXPECT_EQ(record->recordDataLen, 0u);
+    EXPECT_TRUE(record->entryCache.empty());
 
     char typeId[] = "ApplicationDefined-testType";
     unsigned char entry[] = "testData";
@@ -4718,10 +4700,34 @@ HWTEST_F(UDMFTest, OH_UdmfRecord_GetGeneralEntry_RecordDataInvariant001, TestSiz
     unsigned char *getEntry = nullptr;
     int getRes = OH_UdmfRecord_GetGeneralEntry(record, typeId, &getEntry, &getCount);
     EXPECT_EQ(getRes, UDMF_E_OK);
-    EXPECT_NE(record->recordData, nullptr);
-    EXPECT_GT(record->recordDataLen, 0u);
+    ASSERT_EQ(record->entryCache.count(typeId), 1u);
+    EXPECT_EQ(record->entryCache.at(typeId).size(), count);
 
     OH_UdmfRecord_Destroy(record);
+}
+
+HWTEST_F(UDMFTest, DataLoadParamsKeepTypeSnapshot, TestSize.Level1)
+{
+    OH_UdmfGetDataParams getParams {};
+    OH_UdmfDataLoadParams loadParams {};
+    auto info = OH_UdmfDataLoadInfo_Create();
+    ASSERT_NE(info, nullptr);
+    OH_UdmfDataLoadInfo_SetType(info, "general.html");
+    OH_UdmfDataLoadInfo_SetRecordCount(info, 2);
+    OH_UdmfGetDataParams_SetAcceptableInfo(&getParams, info);
+    OH_UdmfDataLoadParams_SetDataLoadInfo(&loadParams, info);
+    OH_UdmfDataLoadInfo_SetType(info, "general.plain-text");
+    OH_UdmfDataLoadInfo_SetRecordCount(info, 3);
+    OH_UdmfDataLoadInfo_Destroy(info);
+
+    for (auto snapshot : {&getParams.acceptableInfo, &loadParams.dataLoadInfo}) {
+        unsigned int count = 0;
+        auto types = OH_UdmfDataLoadInfo_GetTypes(snapshot, &count);
+        ASSERT_NE(types, nullptr);
+        ASSERT_EQ(count, 1u);
+        EXPECT_STREQ(types[0], "general.html");
+        EXPECT_EQ(OH_UdmfDataLoadInfo_GetRecordCount(snapshot), 2);
+    }
 }
 
 /**
@@ -5293,8 +5299,7 @@ HWTEST_F(UDMFTest, GeneralEntry_ArrayBufferPreservesSharedCache, TestSize.Level1
     const unsigned char value[] = "data";
     ASSERT_EQ(OH_UdmfRecord_AddGeneralEntry(record, type, value, sizeof(value)), UDMF_E_OK);
     ASSERT_EQ(OH_UdmfRecord_GetArrayBuffer(record, type, buffer), UDMF_E_OK);
-    EXPECT_NE(record->recordData, nullptr);
-    EXPECT_EQ(record->lastType, type);
+    EXPECT_EQ(record->entryCache.count(type), 1u);
 }
 
 HWTEST_F(UDMFTest, GeneralEntry_EmptyRecordReturnsError, TestSize.Level1)

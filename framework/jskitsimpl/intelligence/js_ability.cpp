@@ -81,6 +81,9 @@ std::string Context::GetCacheDir()
 
 int Context::GetSystemDatabaseDir(const std::string &dataGroupId, std::string &databaseDir)
 {
+    if (stageContext_ == nullptr) {
+        return -1;
+    }
     return stageContext_->GetSystemDatabaseDir(dataGroupId, false, databaseDir);
 }
 

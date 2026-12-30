@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <type_traits>
 #include "securec.h"
+#include "recursive_guard.h"
 #include "unified_meta.h"
 #include "endian_converter.h"
 #include "tlv_tag.h"
@@ -31,16 +32,6 @@ struct TLVHead {
     std::uint8_t value[0];
 };
 #pragma pack()
-
-class API_EXPORT RecursiveGuard {
-public:
-    RecursiveGuard();
-    ~RecursiveGuard();
-    bool IsValid() const;
-private:
-    static constexpr uint32_t MAX_DEPTH = 512;
-    static thread_local inline uint32_t depth_ = 0;
-};
 
 class API_EXPORT TLVObject {
 public:
@@ -75,6 +66,12 @@ public:
     template <typename T> bool ReadBasic(T &value, const TLVHead &head);
 
     size_t CountHead();
+    size_t CountBytes(size_t len)
+    {
+        const size_t size = sizeof(TLVHead) + len;
+        total_ += size;
+        return size;
+    }
     bool WriteHead(uint16_t tag, uint32_t len);
     bool WriteBackHead(uint16_t tag, size_t tagCursor, uint32_t len);
     bool ReadHead(TLVHead &head);
@@ -86,7 +83,7 @@ public:
     bool LoadBufferFormFile(size_t size);
 
 private:
-    void PrepareBufferForFile(size_t size);
+    bool PrepareWrite(size_t size);
     size_t CalDestSize() const;
     std::uint8_t *GetStartCursor();
 
@@ -107,7 +104,7 @@ template <typename T> size_t TLVObject::CountBasic(const T &value)
 template <typename T> bool TLVObject::WriteBasic(TAG type, const T &value)
 {
     static_assert(std::is_fundamental<T>::value, "T must be a fundamental type.");
-    if (!HasExpectBuffer(sizeof(TLVHead) + sizeof(value))) {
+    if (!PrepareWrite(sizeof(TLVHead) + sizeof(value))) {
         return false;
     }
     auto tlvHead = reinterpret_cast<TLVHead *>(GetStartCursor());

@@ -23,6 +23,7 @@
 #include "pixel_map.h"
 #include "pixelmap_native_impl.h"
 #include "securec.h"
+#include "text.h"
 #include "udmf_capi_common.h"
 #include "udmf_err_code.h"
 #include "udmf_meta.h"
@@ -38,19 +39,24 @@ static const char* GetUdsStrValue(UdsObject* pThis, NdkStructId ndkStructId, con
         LOG_ERROR(UDMF_CAPI, "Invalid uds object.");
         return nullptr;
     }
-    auto value = pThis->GetUdsValue<std::string>(paramName);
+    std::lock_guard<std::mutex> lock(pThis->mutex);
+    auto value = pThis->GetUdsValueLocked<std::string>(paramName);
     return value == nullptr ? nullptr : value->c_str();
 }
 
 static int GetUdsUint8Value(UdsObject* pThis, const char* paramName, const char* paramNameLen, unsigned char** data,
     unsigned int* len)
 {
-    auto value = pThis->GetUdsValue<std::vector<uint8_t>>(paramName);
+    if (data == nullptr || len == nullptr) {
+        return UDMF_E_INVALID_PARAM;
+    }
+    std::lock_guard<std::mutex> lock(pThis->mutex);
+    auto value = pThis->GetUdsValueLocked<std::vector<uint8_t>>(paramName);
     if (value == nullptr) {
         LOG_ERROR(UDMF_CAPI, "Value is nullptr.");
         return UDMF_ERR;
     }
-    auto lengthPtr = pThis->GetUdsValue<int>(paramNameLen);
+    auto lengthPtr = pThis->GetUdsValueLocked<int>(paramNameLen);
     int length;
     if (lengthPtr == nullptr) {
         if (value->size() > MAX_GENERAL_ENTRY_SIZE) {
@@ -67,6 +73,21 @@ static int GetUdsUint8Value(UdsObject* pThis, const char* paramName, const char*
     }
     *data = value->data();
     *len = length;
+    return UDMF_E_OK;
+}
+
+static int SetUdsUint8Value(UdsObject* pThis, const char* paramName, const char* paramNameLen,
+    const unsigned char* data, unsigned int len)
+{
+    std::vector<uint8_t> bytes(data, data + len);
+    std::lock_guard<std::mutex> lock(pThis->mutex);
+    auto value = pThis->GetUdsValueLocked<std::vector<uint8_t>>(paramName);
+    auto length = pThis->GetUdsValueLocked<int>(paramNameLen);
+    if (value == nullptr || length == nullptr) {
+        return UDMF_E_INVALID_PARAM;
+    }
+    value->swap(bytes);
+    *length = static_cast<int>(len);
     return UDMF_E_OK;
 }
 
@@ -90,14 +111,24 @@ bool IsInvalidUdsObjectByType(const UdsObject* pThis, const UDType& type)
             return IsInvalidUdsObjectPtr(pThis, UDS_HTML_STRUCT_ID);
         case SYSTEM_DEFINED_APP_ITEM:
             return IsInvalidUdsObjectPtr(pThis, UDS_APP_ITEM_STRUCT_ID);
+        case UDType::FILE:
+        case IMAGE:
+        case AUDIO:
+        case VIDEO:
+        case FOLDER:
         case FILE_URI:
             return IsInvalidUdsObjectPtr(pThis, UDS_FILE_URI_STRUCT_ID);
         case SYSTEM_DEFINED_PIXEL_MAP:
             return IsInvalidUdsObjectPtr(pThis, UDS_PIXEL_MAP_STRUCT_ID);
         case CONTENT_FORM:
             return IsInvalidUdsObjectPtr(pThis, UDS_CONTENT_FORM_STRUCT_ID);
-        default:
-            return false;
+        default: {
+            if (pThis == nullptr) {
+                return true;
+            }
+            std::lock_guard<std::mutex> lock(pThis->mutex);
+            return pThis->obj == nullptr;
+        }
     }
 }
 
@@ -219,6 +250,9 @@ OH_UdsContentForm::OH_UdsContentForm() : UdsObject(NdkStructId::UDS_CONTENT_FORM
 
 template <typename T> bool UdsObject::HasObjectKey(const char* paramName)
 {
+    if (obj == nullptr) {
+        return false;
+    }
     if (strlen(paramName) > MAX_PARAM_NAME) {
         LOG_ERROR(UDMF_CAPI, "paramName too long! paramName size = %{public}zu.", strlen(paramName));
         return false;
@@ -232,9 +266,8 @@ template <typename T> bool UdsObject::HasObjectKey(const char* paramName)
 }
 
 template<typename T>
-T* UdsObject::GetUdsValue(const char* paramName)
+T* UdsObject::GetUdsValueLocked(const char* paramName)
 {
-    std::lock_guard<std::mutex> lock(mutex);
     if (!HasObjectKey<T>(paramName)) {
         return nullptr;
     }
@@ -423,7 +456,8 @@ int OH_UdsHtml_GetDetails(OH_UdsHtml* pThis, OH_UdsDetails* details)
 
 int OH_UdsHtml_SetContent(OH_UdsHtml* pThis, const char* content)
 {
-    if (content == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_HTML_STRUCT_ID)) {
+    if (content == nullptr || IsInvalidUdsObjectPtr(pThis, NdkStructId::UDS_HTML_STRUCT_ID) ||
+        strnlen(content, MAX_TEXT_LEN) >= MAX_TEXT_LEN) {
         LOG_ERROR(UDMF_CAPI, "Invalid html or content.");
         return Udmf_ErrCode::UDMF_E_INVALID_PARAM;
     }
@@ -677,12 +711,17 @@ void OH_UdsPixelMap_GetPixelMap(OH_UdsPixelMap* pThis, OH_PixelmapNative* pixelm
         LOG_ERROR(UDMF_CAPI, "pixelmapNative is nullptr.");
         return;
     }
-    auto pixelMap = pThis->GetUdsValue<std::shared_ptr<OHOS::Media::PixelMap>>(PIXEL_MAP);
-    if (pixelMap == nullptr) {
-        LOG_ERROR(UDMF_CAPI, "Get pixelMap value is null.");
-        return;
+    std::shared_ptr<OHOS::Media::PixelMap> pixelMap;
+    {
+        std::lock_guard<std::mutex> lock(pThis->mutex);
+        auto value = pThis->GetUdsValueLocked<std::shared_ptr<OHOS::Media::PixelMap>>(PIXEL_MAP);
+        if (value == nullptr) {
+            LOG_ERROR(UDMF_CAPI, "Get pixelMap value is null.");
+            return;
+        }
+        pixelMap = *value;
     }
-    *pixelmapNative = OH_PixelmapNative(*pixelMap);
+    *pixelmapNative = OH_PixelmapNative(pixelMap);
 }
 
 int OH_UdsPixelMap_GetDetails(OH_UdsPixelMap* pThis, OH_UdsDetails* details)
@@ -735,14 +774,7 @@ int OH_UdsArrayBuffer_SetData(OH_UdsArrayBuffer* buffer, unsigned char* data, un
         LOG_ERROR(UDMF_CAPI, "Invalid buffer, data or len.");
         return UDMF_E_INVALID_PARAM;
     }
-    std::vector<uint8_t> arrayBuffer(data, data + len);
-    int ret = buffer->SetUdsValue<std::vector<uint8_t>>(ARRAY_BUFFER, arrayBuffer);
-    if (ret != UDMF_E_OK) {
-        LOG_ERROR(UDMF_CAPI, "Failed to apply for memory. ret: %{public}d", ret);
-        return ret;
-    }
-    ret = buffer->SetUdsValue<int>(ARRAY_BUFFER_LENGTH, static_cast<int>(len));
-    return ret;
+    return SetUdsUint8Value(buffer, ARRAY_BUFFER, ARRAY_BUFFER_LENGTH, data, len);
 }
 
 int OH_UdsArrayBuffer_GetData(OH_UdsArrayBuffer* buffer, unsigned char** data, unsigned int* len)
@@ -832,14 +864,7 @@ int OH_UdsContentForm_SetThumbData(OH_UdsContentForm* pThis, const unsigned char
         LOG_ERROR(UDMF_CAPI, "Invalid contentForm, thumbData or len.");
         return UDMF_E_INVALID_PARAM;
     }
-    std::vector<uint8_t> data(thumbData, thumbData + len);
-    int ret = pThis->SetUdsValue<std::vector<uint8_t>>(THUMB_DATA, data);
-    if (ret != UDMF_E_OK) {
-        LOG_ERROR(UDMF_CAPI, "Failed to apply for memory. ret: %{public}d", ret);
-        return ret;
-    }
-    ret = pThis->SetUdsValue<int>(THUMB_DATA_LENGTH, static_cast<int>(len));
-    return ret;
+    return SetUdsUint8Value(pThis, THUMB_DATA, THUMB_DATA_LENGTH, thumbData, len);
 }
 
 int OH_UdsContentForm_SetDescription(OH_UdsContentForm* pThis, const char* description)
@@ -867,14 +892,7 @@ int OH_UdsContentForm_SetAppIcon(OH_UdsContentForm* pThis, const unsigned char* 
         LOG_ERROR(UDMF_CAPI, "Invalid contentForm, appIcon or len.");
         return UDMF_E_INVALID_PARAM;
     }
-    std::vector<uint8_t> data(appIcon, appIcon + len);
-    int ret = pThis->SetUdsValue<std::vector<uint8_t>>(APP_ICON, data);
-    if (ret != UDMF_E_OK) {
-        LOG_ERROR(UDMF_CAPI, "Failed to apply for memory. ret: %{public}d", ret);
-        return ret;
-    }
-    ret = pThis->SetUdsValue<int>(APP_ICON_LENGTH, static_cast<int>(len));
-    return ret;
+    return SetUdsUint8Value(pThis, APP_ICON, APP_ICON_LENGTH, appIcon, len);
 }
 
 int OH_UdsContentForm_SetAppName(OH_UdsContentForm* pThis, const char* appName)

@@ -26,7 +26,7 @@ extern "C" __attribute__((visibility("default"))) void NAPI_data_UdmfComponents_
         *buf = _binary_udmfcomponents_abc_start;
     }
 
-    if (buf != nullptr) {
+    if (buflen != nullptr) {
         *buflen = _binary_udmfcomponents_abc_end - _binary_udmfcomponents_abc_start;
     }
 }

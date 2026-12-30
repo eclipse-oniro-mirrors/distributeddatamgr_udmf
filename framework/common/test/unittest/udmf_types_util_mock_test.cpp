@@ -57,6 +57,8 @@ void UdmfTypesUtilMockTest::SetUpTestCase()
 
 void UdmfTypesUtilMockTest::TearDownTestCase()
 {
+    MessageParcelMock::messageParcel.reset();
+    messageParcelMock_.reset();
 }
 
 void UdmfTypesUtilMockTest::SetUp()
@@ -328,9 +330,12 @@ HWTEST_F(UdmfTypesUtilMockTest, Marshalling001, TestSize.Level1)
     MessageParcel parcel;
 
     EXPECT_CALL(*messageParcelMock_, WriteInt32(_)).WillOnce(Return(false));
+    EXPECT_CALL(*messageParcelMock_, WriteRawData(_, _)).Times(0);
+    EXPECT_FALSE(ITypesUtil::Marshalling(input, parcel));
+
+    EXPECT_CALL(*messageParcelMock_, WriteInt32(_)).WillOnce(Return(true));
     EXPECT_CALL(*messageParcelMock_, WriteRawData(_, _)).WillOnce(Return(false));
-    bool ret = ITypesUtil::Marshalling(input, parcel);
-    EXPECT_FALSE(ret);
+    EXPECT_FALSE(ITypesUtil::Marshalling(input, parcel));
 }
 
 /**

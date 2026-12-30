@@ -108,6 +108,7 @@ arkui_x_public_source = [
   "${udmf_framework_path}/innerkitsimpl/data/video.cpp",
   "${udmf_framework_path}/common/utd_graph.cpp",
   "${udmf_framework_path}/common/graph.cpp",
+  "${udmf_framework_path}/common/recursive_guard.cpp",
   "${udmf_root_path}/adapter/framework/innerkitsimpl/common/unified_meta.cpp",
   "${udmf_root_path}/adapter/framework/innerkitsimpl/client/utd_client.cpp",
   "${udmf_framework_path}/common/base32_utils.cpp",

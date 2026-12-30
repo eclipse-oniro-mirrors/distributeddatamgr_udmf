@@ -55,6 +55,10 @@ UdmfNotifierClient::UdmfNotifierClient(LoadHandler loadHandler):loadHandler_(loa
 void UdmfNotifierClient::HandleDelayObserver(const std::string &key, const DataLoadInfo &dataLoadInfo)
 {
     auto loadHandler = loadHandler_;
+    if (!loadHandler) {
+        LOG_ERROR(UDMF_SERVICE, "Missing load handler");
+        return;
+    }
     UdmfAsyncClient::GetInstance().PushTaskToExecutor(
         [loadHandler, key, dataLoadInfo] { loadHandler(key, dataLoadInfo); });
 }

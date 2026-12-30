@@ -69,6 +69,50 @@ void CustomUtdJsonParserTest::TearDown()
 {
 }
 
+HWTEST_F(CustomUtdJsonParserTest, UserDescriptorLimits, TestSize.Level1)
+{
+    CustomUtdJsonParser parser;
+    std::vector<TypeDescriptorCfg> declarations;
+    std::vector<TypeDescriptorCfg> references;
+    CustomUtdJsonParser::json input;
+    input[UTD_CUSTOM_DECLARATION] = {{{"typeId", std::string(256, 'a')}}};
+    EXPECT_FALSE(parser.ParseUserCustomUtdJson(input.dump(), declarations, references));
+    EXPECT_TRUE(declarations.empty());
+    input[UTD_CUSTOM_DECLARATION] = std::vector<CustomUtdJsonParser::json>(51,
+        CustomUtdJsonParser::json::object());
+    EXPECT_FALSE(parser.ParseUserCustomUtdJson(input.dump(), declarations, references));
+    EXPECT_TRUE(declarations.empty());
+}
+
+HWTEST_F(CustomUtdJsonParserTest, UserDescriptorCountsAndExtensions, TestSize.Level1)
+{
+    using Json = CustomUtdJsonParser::json;
+    CustomUtdJsonParser parser;
+    std::vector<TypeDescriptorCfg> declarations;
+    std::vector<TypeDescriptorCfg> references;
+    Json input;
+    input[UTD_CUSTOM_DECLARATION] = std::vector<Json>(MAX_CUSTOM_UTD_COUNT, {{"typeId", "example.text"}});
+    input[UTD_CUSTOM_REFERENCE] = {{{"typeId", "general.text"}}};
+    EXPECT_FALSE(parser.ParseUserCustomUtdJson(input.dump(), declarations, references));
+    EXPECT_TRUE(declarations.empty());
+    input[UTD_CUSTOM_DECLARATION].erase(0);
+    input[UTD_CUSTOM_DECLARATION][0]["extensionField"] = std::string(MAX_UTD_FIELD_LENGTH + 1, 'x');
+    ASSERT_TRUE(parser.ParseUserCustomUtdJson(input.dump(), declarations, references));
+    EXPECT_EQ(declarations.size() + references.size(), MAX_CUSTOM_UTD_COUNT);
+}
+
+HWTEST_F(CustomUtdJsonParserTest, UserJsonSizeBoundary, TestSize.Level1)
+{
+    CustomUtdJsonParser parser;
+    std::vector<TypeDescriptorCfg> declarations;
+    std::vector<TypeDescriptorCfg> references;
+    std::string input = "{}";
+    input.resize(8 * 1024 * 1024, ' ');
+    EXPECT_TRUE(parser.ParseUserCustomUtdJson(input, declarations, references));
+    input.push_back(' ');
+    EXPECT_FALSE(parser.ParseUserCustomUtdJson(input, declarations, references));
+}
+
 /**
 * @tc.name: ParseJsonData001
 * @tc.desc: ParseJson

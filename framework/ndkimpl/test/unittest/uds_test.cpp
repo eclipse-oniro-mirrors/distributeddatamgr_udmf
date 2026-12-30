@@ -1143,6 +1143,13 @@ HWTEST_F(UdsTest, OH_UdsArrayBuffer_GetData_001, TestSize.Level1)
     ASSERT_EQ(UDMF_E_OK, ret);
     ASSERT_EQ(len, getLen);
     ASSERT_TRUE(CheckUnsignedChar(data, getData, getLen));
+    EXPECT_EQ(OH_UdsArrayBuffer_GetData(buffer, nullptr, &getLen), UDMF_E_INVALID_PARAM);
+    EXPECT_EQ(OH_UdsArrayBuffer_GetData(buffer, &getData, nullptr), UDMF_E_INVALID_PARAM);
+    buffer->obj->value_[ARRAY_BUFFER_LENGTH] = len + 1;
+    EXPECT_EQ(OH_UdsArrayBuffer_GetData(buffer, &getData, &getLen), UDMF_ERR);
+    buffer->obj->value_.erase(ARRAY_BUFFER_LENGTH);
+    EXPECT_EQ(OH_UdsArrayBuffer_GetData(buffer, &getData, &getLen), UDMF_E_OK);
+    EXPECT_EQ(getLen, sizeof(data));
     OH_UdsArrayBuffer_Destroy(buffer);
 
     OH_UdsArrayBuffer* bufferNullptr = nullptr;
