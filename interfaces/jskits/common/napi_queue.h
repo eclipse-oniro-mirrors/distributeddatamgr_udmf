@@ -162,7 +162,8 @@ private:
         if (!(condition)) {                                                                        \
             (ctxt)->status = napi_generic_failure;                                                 \
             GenerateNapiError(errcode, (ctxt)->jsCode, (ctxt)->error);                             \
-            LOG_ERROR(UDMF_KITS_NAPI, "test (" #condition ") failed: " message);                   \
+            LOG_ERROR(UDMF_KITS_NAPI, "test (" #condition ") failed: " message ", jsCode: %{public}d", \
+                (ctxt)->jsCode);                                                                    \
             return;                                                                                \
         }                                                                                          \
     } while (0)
