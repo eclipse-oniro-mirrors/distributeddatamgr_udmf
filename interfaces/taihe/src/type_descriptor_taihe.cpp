@@ -66,9 +66,9 @@ namespace UDMF {
     void TypeDescriptorImpl::SetBelongingToTypes(const ::taihe::array<::taihe::string>& value)
     {
         if (value.size() > MAX_BELONGS_LEN) {
-            LOG_ERROR(UDMF_ANI, "SetBelongingToTypes: array size %zu exceeds maximum limit %zu",
-                value.size(), MAX_BELONGS_LEN);
-            taihe::set_business_error(PARAMETERSERROR, "array size exceeds maximum limit");
+            LOG_ERROR(UDMF_ANI, "SetBelongingToTypes: array size %zu exceeds maximum limit %zu, jsCode: %{public}d",
+                value.size(), MAX_BELONGS_LEN, PARAMETERSERROR);
+            taihe::set_business_error(PARAMETERSERROR, PARAM_ERROR_MSG);
             return;
         }
         std::vector<std::string> belongingToTypes;

@@ -19,6 +19,8 @@ namespace OHOS {
 namespace UDMF {
 using NapiErrorCode = OHOS::UDMF::NapiErrorCode;
 
+static constexpr int32_t INVALID_PARAMETERS_JS_CODE = 401;
+
 static constexpr NapiErrorCode JS_ERROR_CODE_MSGS[] = {
     { Status::E_NO_PERMISSION, 201,
       "Permission verification failed. The application does not have the permission required to call the API." },
@@ -98,7 +100,7 @@ void ThrowNapiError(napi_env env, int32_t status, const std::string &errMessage,
             napiError.jsCode = paramsCheckError.value().jsCode;
             message = paramsCheckError.value().message;
         } else {
-            napiError.jsCode = 401;
+            napiError.jsCode = INVALID_PARAMETERS_JS_CODE;
             message = "Parameter error.";
         }
     }
@@ -110,7 +112,7 @@ void ThrowNapiError(napi_env env, int32_t status, const std::string &errMessage,
         jsCode = std::to_string(napiError.jsCode);
     }
     LOG_ERROR(UDMF_KITS_NAPI, "ThrowNapiError, status:%{public}d, jsCode: %{public}s, message: %{public}s",
-             status, jsCode.c_str(), errMessage.c_str());
+        status, jsCode.c_str(), errMessage.c_str());
     napi_throw_error(env, jsCode.c_str(), message.c_str());
 }
 } // namespace UDMF
