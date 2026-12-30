@@ -18,7 +18,6 @@
 
 #include "ani.h"
 #include "async_task_params.h"
-#include "concurrent_map.h"
 #include "unified_data_taihe.h"
 #include "ohos.data.unifiedDataChannel.UnifiedDataOrNull.ani.1.hpp"
 #include "ohos.data.unifiedDataChannel.UnifiedDataOrNull.proj.1.hpp"
@@ -38,8 +37,6 @@ private:
     static int32_t HandleUnifiedData(ani_env *env, std::string udKey, ani_object data);
     static ani_status CallHandler(ani_env *env,
         ani_fn_object &anifn, DataLoadInfo &acceptableInfo, bool isAsync, ani_ref &result);
-
-    static ConcurrentMap<std::string, ani_fn_object> anifns;
 };
 } // namespace UDMF
 } // namespace OHOS

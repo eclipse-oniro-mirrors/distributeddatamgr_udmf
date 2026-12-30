@@ -24,14 +24,12 @@
 
 namespace OHOS {
 namespace UDMF {
-ConcurrentMap<std::string, ani_fn_object> DataLoadParamsTaihe::anifns;
 bool DataLoadParamsTaihe::Convert2NativeValue(ani_env *env, ani_object in,
     DataLoadParams &dataLoadParams)
 {
     if (!SetDataLoadInfo(env, in, dataLoadParams)) {
         LOG_ERROR(UDMF_ANI, "SetAcceptableInfo failed.");
     }
-    dataLoadParams.dataLoadInfo.sequenceKey = UTILS::GenerateId();
     ani_ref loadHandler;
     bool isAsync = true;
     auto status = env->Object_GetPropertyByName_Ref(in, "delayedDataLoadHandler", &loadHandler);
@@ -79,48 +77,38 @@ bool DataLoadParamsTaihe::SetDataLoadInfo(ani_env *env, ani_object in, DataLoadP
 bool DataLoadParamsTaihe::SetLoadHandler(
     ani_env *env, DataLoadParams &dataLoadParams, ani_fn_object callback, bool isAsync)
 {
-    ani_vm *vm = nullptr;
-    auto status = env->GetVM(&vm);
-    if (status != ANI_OK || vm == nullptr ||
-        !SaveCallback(env, callback, dataLoadParams.dataLoadInfo.sequenceKey, anifns)) {
-        LOG_ERROR(UDMF_ANI, "Failed to register callback.");
-        vm = nullptr;
+    auto listener = SaveCallback(env, callback);
+    if (!listener) {
+        return false;
     }
-    dataLoadParams.loadHandler = [vm, isAsync](std::string udKey, DataLoadInfo acceptableInfo) {
-        if (vm == nullptr) {
-            LOG_ERROR(UDMF_ANI, "vm is null.");
-            return;
-        }
+    dataLoadParams.dataLoadInfo.sequenceKey = UTILS::GenerateId();
+    dataLoadParams.loadHandler = [listener, isAsync, sequenceKey = dataLoadParams.dataLoadInfo.sequenceKey](
+        std::string udKey, DataLoadInfo acceptableInfo) {
         LOG_INFO(UDMF_ANI, "Load handler Start.");
-        auto seqKey = UTILS::GetSequenceKey(udKey);
-        if (seqKey.empty()) {
-            LOG_ERROR(UDMF_ANI, "Error udKey:%{public}s", udKey.c_str());
+        if (UTILS::GetSequenceKey(udKey) != sequenceKey) {
+            LOG_ERROR(UDMF_ANI, "Invalid load request key.");
             return;
         }
-        bool anifnExist = anifns.ComputeIfPresent(seqKey, [&](const std::string &key, ani_fn_object &anifn) {
-            ani_env *workerEnv = nullptr;
-            ani_options aniArgs {0, nullptr};
-            auto status = vm->AttachCurrentThread(&aniArgs, ANI_VERSION_1, &workerEnv);
-            if (status != ANI_OK || workerEnv == nullptr) {
-                LOG_ERROR(UDMF_ANI, "AttachCurrentThread failed, status=%{public}d", status);
-                // Keep the global reference for retry or replacement.
-                return true;
-            }
-            ani_ref result;
-            status = CallHandler(workerEnv, anifn, acceptableInfo, isAsync, result);
-            workerEnv->GlobalReference_Delete(anifn);
-            if (status != ANI_OK) {
-                LOG_ERROR(UDMF_ANI, "CallHandler failed, status=%{public}d", status);
-                vm->DetachCurrentThread();
-                return false;
-            }
-            HandleUnifiedData(workerEnv, udKey, static_cast<ani_object>(result));
-            vm->DetachCurrentThread();
-            return false;
-        });
-        if (!anifnExist) {
-            LOG_INFO(UDMF_ANI, "No listener exists.");
+        ScopedAniEnv scopedEnv(listener->vm);
+        auto workerEnv = scopedEnv.Get();
+        if (!workerEnv) {
+            LOG_ERROR(UDMF_ANI, "AttachCurrentThread failed.");
+            return;
         }
+        // Claim the callback only after attachment succeeds so another invocation can retry.
+        auto anifn = listener->callback.exchange(nullptr);
+        if (!anifn) {
+            LOG_INFO(UDMF_ANI, "No listener exists.");
+            return;
+        }
+        ani_ref result = nullptr;
+        auto status = CallHandler(workerEnv, anifn, acceptableInfo, isAsync, result);
+        workerEnv->GlobalReference_Delete(anifn);
+        if (status != ANI_OK) {
+            LOG_ERROR(UDMF_ANI, "CallHandler failed, status=%{public}d", status);
+            return;
+        }
+        HandleUnifiedData(workerEnv, udKey, static_cast<ani_object>(result));
     };
     return true;
 }

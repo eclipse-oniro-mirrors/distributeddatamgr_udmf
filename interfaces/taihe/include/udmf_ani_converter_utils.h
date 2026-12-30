@@ -27,6 +27,7 @@ class AniConverter {
 public:
     static API_EXPORT std::shared_ptr<UnifiedData> UnwrapUnifiedData(ani_env *env, ani_object object);
     static API_EXPORT ani_object WrapUnifiedData(ani_env *env, std::shared_ptr<UnifiedData> unifiedData);
+    static bool TryWrapUnifiedData(ani_env *env, const std::shared_ptr<UnifiedData> &unifiedData, ani_object &obj);
     static ani_object WrapProgressInfo(ani_env *env, ProgressInfo info);
     static std::shared_ptr<UnifiedRecord> UnwrapUnifiedRecord(ani_env *env, ani_object object);
     static ani_object WrapUnifiedRecord(ani_env *env, std::shared_ptr<UnifiedRecord> unifiedRecord);

@@ -38,29 +38,31 @@ constexpr const char* CLASSNAME_SET = "std.core.Set";
 constexpr const char* CLASSNAME_OBJECT = "std.core.Object";
 constexpr const char* CLASSNAME_DATA_LOAD_INFO = "@ohos.data.unifiedDataChannel.unifiedDataChannel.DataLoadInfoInner";
 constexpr const int MAX_COLLECTION_SIZE = 10 * 1024;
-constexpr const int MAX_DATA_BYTES = 100 * 1024 * 1024;
 
-bool SaveCallback(ani_env *env, ani_fn_object callback, const std::string &key,
-    ConcurrentMap<std::string, ani_fn_object> &callbacks)
+AniCallback::~AniCallback()
 {
-    ani_ref ref {};
+    auto ref = callback.load();
+    if (!ref) {
+        return;
+    }
+    ScopedAniEnv scopedEnv(vm);
+    auto env = scopedEnv.Get();
+    if (!env || env->GlobalReference_Delete(ref) != ANI_OK) {
+        LOG_ERROR(UDMF_ANI, "Cannot release callback.");
+    }
+}
+
+std::shared_ptr<AniCallback> SaveCallback(ani_env *env, ani_fn_object callback)
+{
+    ani_vm *vm = nullptr;
+    ani_ref ref = nullptr;
     if (!callback || IsNullOrUndefined(env, static_cast<ani_object>(callback)) ||
+        env->GetVM(&vm) != ANI_OK || !vm ||
         env->GlobalReference_Create(callback, &ref) != ANI_OK || !ref) {
-        LOG_ERROR(UDMF_ANI, "Invalid callback or failed to create global reference.");
-        return false;
+        LOG_ERROR(UDMF_ANI, "Failed to register callback.");
+        return nullptr;
     }
-    if (!callbacks.Compute(key, [&](const std::string &, ani_fn_object &current) {
-        if (current) {
-            LOG_WARN(UDMF_ANI, "Listener has existed!");
-            env->GlobalReference_Delete(current);
-        }
-        current = static_cast<ani_fn_object>(ref);
-        return true;
-    })) {
-        env->GlobalReference_Delete(ref);
-        return false;
-    }
-    return true;
+    return std::make_shared<AniCallback>(vm, static_cast<ani_fn_object>(ref));
 }
 
 ani_ref WrapMapParams(ani_env *env, const std::map<std::string, int64_t> &mapParams)
@@ -602,7 +604,8 @@ ani_status GetUint8Array(ani_env *env, ani_object in, std::vector<uint8_t> &out)
     return ANI_OK;
 }
 
-ani_status GetMap(ani_env *env, ani_object in, std::shared_ptr<Object> &out, int depth)
+ani_status GetMap(ani_env *env, ani_object in, std::shared_ptr<Object> &out, int depth,
+    bool rejectOversized)
 {
     if (depth > MAX_RECURSIVE) {
         LOG_ERROR(UDMF_ANI, "Exceeding the maximum recursion depth");
@@ -614,7 +617,7 @@ ani_status GetMap(ani_env *env, ani_object in, std::shared_ptr<Object> &out, int
         LOG_ERROR(UDMF_ANI, "Failed to get keys iterator, status %{public}d", status);
         return status;
     }
-    out = std::make_shared<Object>();
+    auto object = std::make_shared<Object>();
     for (int loopCount = 0; loopCount < MAX_COLLECTION_SIZE; ++loopCount) {
         ani_ref next;
         ani_boolean done;
@@ -650,13 +653,17 @@ ani_status GetMap(ani_env *env, ani_object in, std::shared_ptr<Object> &out, int
             continue;
         }
         ValueType value;
-        status = ConverObject(env, static_cast<ani_object>(value_obj), value, depth + 1);
+        status = ConverObject(env, static_cast<ani_object>(value_obj), value, depth + 1, rejectOversized);
+        if (rejectOversized && status == ANI_OUT_OF_RANGE) {
+            return status;
+        }
         if (status != ANI_OK) {
             LOG_WARN(UDMF_ANI, "Failed to get sring for key, status %{public}d", status);
             continue;
         }
-        out->value_[key] = value;
+        object->value_[key] = std::move(value);
     }
+    out = std::move(object);
     return ANI_OK;
 }
 
@@ -738,7 +745,8 @@ ani_status GetAcceptableInfo(ani_env *env, ani_object in, DataLoadInfo &out)
     return ANI_OK;
 }
 
-ani_status GetObject(ani_env *env, ani_object in, ValueType &out, int depth)
+ani_status GetObject(ani_env *env, ani_object in, ValueType &out, int depth,
+    bool rejectOversized)
 {
     if (depth > MAX_RECURSIVE) {
         LOG_ERROR(UDMF_ANI, "Exceeding the maximum recursion depth");
@@ -754,7 +762,10 @@ ani_status GetObject(ani_env *env, ani_object in, ValueType &out, int depth)
             continue;
         }
         ValueType value = nullptr;
-        status = ConverObject(env, static_cast<ani_object>(aniValue), value, depth + 1);
+        status = ConverObject(env, static_cast<ani_object>(aniValue), value, depth + 1, rejectOversized);
+        if (rejectOversized && status == ANI_OUT_OF_RANGE) {
+            return status;
+        }
         if (status != ANI_OK) {
             LOG_WARN(UDMF_ANI, "ConverObject fail");
             continue;
@@ -765,7 +776,8 @@ ani_status GetObject(ani_env *env, ani_object in, ValueType &out, int depth)
     return ANI_OK;
 }
 
-ani_status ConverObject(ani_env *env, ani_object aniObj, ValueType &valueType, int depth)
+ani_status ConverObject(ani_env *env, ani_object aniObj, ValueType &valueType, int depth,
+    bool rejectOversized)
 {
     if (depth > MAX_RECURSIVE) {
         LOG_ERROR(UDMF_ANI, "Exceeding the maximum recursion depth");
@@ -846,7 +858,7 @@ ani_status ConverObject(ani_env *env, ani_object aniObj, ValueType &valueType, i
         return ANI_OK;
     } else if (type == ObjectType::OBJ_MAP) {
         std::shared_ptr<Object> value;
-        auto status = GetMap(env, aniObj, value, depth + 1);
+        auto status = GetMap(env, aniObj, value, depth + 1, rejectOversized);
         if (status != ANI_OK) {
             LOG_ERROR(UDMF_ANI, "GetMap fail, status:%{public}d", status);
             return status;
@@ -854,7 +866,7 @@ ani_status ConverObject(ani_env *env, ani_object aniObj, ValueType &valueType, i
         valueType = value;
         return ANI_OK;
     } else if (type == ObjectType::OBJ_OBJECT) {
-        auto status = GetObject(env, aniObj, valueType, depth + 1);
+        auto status = GetObject(env, aniObj, valueType, depth + 1, rejectOversized);
         if (status != ANI_OK) {
             LOG_ERROR(UDMF_ANI, "GetObject fail, status:%{public}d", status);
             return status;

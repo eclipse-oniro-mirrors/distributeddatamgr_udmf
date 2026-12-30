@@ -16,6 +16,7 @@
 #define LOG_TAG "UDMF_TAIHE_UNIFIEDRECORD"
 
 #include "ani_common_want.h"
+#include "ani_common_utils.h"
 #include "application_defined_record.h"
 #include "audio.h"
 #include "folder.h"
@@ -53,6 +54,54 @@ uintptr_t GetVirtualEntryHandle(const ::taiheChannel::ValueType &value)
     const auto &fileUri = value.get_fileUri_ref();
     return fileUri.virtualEntry.has_value() ? fileUri.virtualEntry.value() : 0;
 }
+
+bool IsDetailsSizeValid(const taihe::optional<taihe::map<taihe::string, taiheStruct::DetailsValue>> &details)
+{
+    if (!details.has_value()) {
+        return true;
+    }
+    for (const auto &item : details.value()) {
+        if (item.second.get_tag() == taiheStruct::DetailsValue::tag_t::Uint8Array &&
+            item.second.get_Uint8Array_ref().size() > MAX_DATA_BYTES) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool IsEntrySizeValid(const taiheChannel::ValueType &value)
+{
+    using Tag = taiheChannel::ValueType::tag_t;
+    switch (value.get_tag()) {
+        case Tag::ArrayBuffer:
+            return value.get_ArrayBuffer_ref().size() <= MAX_DATA_BYTES;
+        case Tag::form:
+            return IsDetailsSizeValid(value.get_form_ref().details);
+        case Tag::openHarmonyAppItem:
+            return IsDetailsSizeValid(value.get_openHarmonyAppItem_ref().details);
+        case Tag::fileUri:
+            return IsDetailsSizeValid(value.get_fileUri_ref().details);
+        case Tag::pixelMap:
+            return IsDetailsSizeValid(value.get_pixelMap_ref().details);
+        default:
+            return true;
+    }
+}
+
+bool ConvertEntryValue(const taihe::string_view &type, const taiheChannel::ValueType &value, ValueType &out)
+{
+    if (!IsEntrySizeValid(value)) {
+        taihe::set_business_error(PARAMETERSERROR, "Byte array exceeds the maximum size.");
+        return false;
+    }
+    ani_status error = ANI_OK;
+    out = ConvertValueType(taihe::get_env(), type, value, &error);
+    if (error != ANI_OK) {
+        taihe::set_business_error(PARAMETERSERROR, "Failed to convert record value.");
+        return false;
+    }
+    return true;
+}
 } // namespace
 
 UnifiedRecordTaihe::UnifiedRecordTaihe()
@@ -64,7 +113,10 @@ std::shared_ptr<UnifiedRecord> UnifiedRecordTaihe::GenerateNativeRecord(const ::
     ::taiheChannel::ValueType const& value)
 {
     uintptr_t virtualEntry = GetVirtualEntryHandle(value);
-    ValueType valueType = ConvertValueType(::taihe::get_env(), type, value);
+    ValueType valueType;
+    if (!ConvertEntryValue(type, value, valueType)) {
+        return nullptr;
+    }
     UDType utdType = GetNativeRecordType(type);
     std::map<UDType, std::function<std::shared_ptr<UnifiedRecord>(
         UDType, ValueType)>> constructors = {
@@ -170,7 +222,10 @@ void UnifiedRecordTaihe::AddEntry(::taihe::string_view type, ::taiheChannel::Val
         }
         this->value_ = std::move(record);
     } else {
-        ValueType valueType = ConvertValueType(::taihe::get_env(), type, value);
+        ValueType valueType;
+        if (!ConvertEntryValue(type, value, valueType)) {
+            return;
+        }
         this->value_->AddEntry(std::string(type), std::move(valueType));
     }
     return;

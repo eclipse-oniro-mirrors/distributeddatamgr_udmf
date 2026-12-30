@@ -160,7 +160,7 @@ UriPermission ConvertUriPermission(::taiheChannel::UriPermission value)
 }
 
 ValueType ConvertValueType(ani_env *env, const ::taihe::string_view &type,
-    ::taiheChannel::ValueType const& value)
+    ::taiheChannel::ValueType const& value, ani_status *error)
 {
     auto convertor = CONVERTORS_TO_OBJ.find(value.get_tag());
     if (convertor != CONVERTORS_TO_OBJ.end()) {
@@ -172,13 +172,16 @@ ValueType ConvertValueType(ani_env *env, const ::taihe::string_view &type,
     } else if (value.get_tag() == thTypeTag::recordData) {
         const auto &obj = value.get_recordData_ref();
         if (type != "openharmony.pixel-map" && type != "openharmony.want") {
-            return ConvertRecordData(env, obj, 0);
+            return ConvertRecordData(env, obj, 0, error);
         }
         if (obj.get_tag() == taiheChannel::RecordData::tag_t::object) {
             in = reinterpret_cast<ani_object>(obj.get_object_ref());
         }
     }
     if (!in) {
+        if (error) {
+            *error = ANI_INVALID_ARGS;
+        }
         LOG_WARN(UDMF_ANI, "Expected an object value.");
         return nullptr;
     }
@@ -193,16 +196,23 @@ ValueType ConvertValueType(ani_env *env, const ::taihe::string_view &type,
         return std::make_shared<OHOS::AAFwk::Want>(want);
     }
     ValueType result = nullptr;
-    if (ConverObject(env, in, result, 1) != ANI_OK) {
+    auto status = ConverObject(env, in, result, 1, error != nullptr);
+    if (status != ANI_OK) {
+        if (error) {
+            *error = status;
+        }
         LOG_WARN(UDMF_ANI, "Failed to convert object.");
         return nullptr;
     }
     return result;
 }
 
-ValueType ConvertRecordData(ani_env *env, ::taiheChannel::RecordData const& value, int depth)
+ValueType ConvertRecordData(ani_env *env, const taiheChannel::RecordData &value, int depth, ani_status *error)
 {
     if (depth > MAX_RECURSIVE) {
+        if (error) {
+            *error = ANI_ERROR;
+        }
         LOG_ERROR(UDMF_ANI, "Exceeding the maximum recursion depth");
         return nullptr;
     }
@@ -219,14 +229,21 @@ ValueType ConvertRecordData(ani_env *env, ::taiheChannel::RecordData const& valu
             auto obj = std::make_shared<Object>();
             for (const auto &item : recordMap) {
                 std::string attrName(item.first);
-                obj->value_[attrName] = ConvertRecordData(env, item.second, depth + 1);
+                obj->value_[attrName] = ConvertRecordData(env, item.second, depth + 1, error);
+                if (error && *error != ANI_OK) {
+                    return nullptr;
+                }
             }
             valueType = std::move(obj);
             break;
         }
         case taiheChannel::RecordData::tag_t::object: {
             auto in = reinterpret_cast<ani_object>(value.get_object_ref());
-            if (!in || ConverObject(env, in, valueType, depth + 1) != ANI_OK) {
+            auto status = in ? ConverObject(env, in, valueType, depth + 1, error != nullptr) : ANI_INVALID_ARGS;
+            if (status != ANI_OK) {
+                if (error) {
+                    *error = status;
+                }
                 LOG_WARN(UDMF_ANI, "Failed to convert record object.");
                 return nullptr;
             }
