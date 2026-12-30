@@ -60,7 +60,7 @@ protected:
             return ANI_OK;
         };
         env_.api.String_GetUTF8 = [](ani_env *, ani_string, char *data, ani_size capacity, ani_size *size) {
-            if (capacity < 2) {
+            if (capacity < sizeof("x")) {
                 return ANI_OUT_OF_RANGE;
             }
             data[0] = 'x';
@@ -68,6 +68,24 @@ protected:
             return ANI_OK;
         };
         env_.api.Object_GetPropertyByName_Ref = [](ani_env *, ani_object, const char *, ani_ref *out) {
+            *out = CurrentEnv().object;
+            return ANI_OK;
+        };
+    }
+
+    void MockMap()
+    {
+        MockByteField();
+        env_.api.Object_CallMethodByName_Ref_V = [](ani_env *, ani_object, const char *, const char *, ani_ref *out,
+            va_list) {
+            *out = CurrentEnv().object;
+            return ANI_OK;
+        };
+        env_.api.Object_GetFieldByName_Boolean = [](ani_env *, ani_object, const char *, ani_boolean *done) {
+            *done = CurrentEnv().calls++ > 0;
+            return ANI_OK;
+        };
+        env_.api.Object_GetFieldByName_Ref = [](ani_env *, ani_object, const char *, ani_ref *out) {
             *out = CurrentEnv().object;
             return ANI_OK;
         };
@@ -151,26 +169,36 @@ HWTEST_F(TaiheArrayTest, NestedArray001, TestSize.Level1)
 }
 
 /**
+ * @tc.name: ConvertArrayBuffer001
+ * @tc.desc: Verify that the recursion limit permits ArrayBuffer conversion and rejects deeper values unchanged.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TaiheArrayTest, ConvertArrayBuffer001, TestSize.Level1)
+{
+    env_.api.FindClass = [](ani_env *, const char *name, ani_class *out) {
+        *out = CurrentEnv().Handle<ani_class>();
+        return std::string_view(name) == "std.core.ArrayBuffer" ? ANI_OK : ANI_ERROR;
+    };
+    uint8_t byte = 1;
+    env_.buffer = &byte;
+    env_.viewLength = sizeof(byte);
+    ValueType result;
+    ASSERT_EQ(ConverObject(&env_, env_.object, result, MAX_RECURSIVE), ANI_OK);
+    ASSERT_TRUE(std::holds_alternative<std::vector<uint8_t>>(result));
+    EXPECT_EQ(std::get<std::vector<uint8_t>>(result), std::vector<uint8_t> { byte });
+    byte = 0;
+    EXPECT_EQ(ConverObject(&env_, env_.object, result, MAX_RECURSIVE + 1), ANI_ERROR);
+    EXPECT_EQ(std::get<std::vector<uint8_t>>(result), std::vector<uint8_t> { 1 });
+}
+
+/**
  * @tc.name: GetMapArray001
  * @tc.desc: Verify that an oversized map value propagates the range error and a valid value is retained.
  * @tc.type: FUNC
  */
 HWTEST_F(TaiheArrayTest, GetMapArray001, TestSize.Level1)
 {
-    MockByteField();
-    env_.api.Object_CallMethodByName_Ref_V = [](ani_env *, ani_object, const char *, const char *, ani_ref *out,
-        va_list) {
-        *out = CurrentEnv().object;
-        return ANI_OK;
-    };
-    env_.api.Object_GetFieldByName_Boolean = [](ani_env *, ani_object, const char *, ani_boolean *done) {
-        *done = CurrentEnv().calls++ > 0;
-        return ANI_OK;
-    };
-    env_.api.Object_GetFieldByName_Ref = [](ani_env *, ani_object, const char *, ani_ref *out) {
-        *out = CurrentEnv().object;
-        return ANI_OK;
-    };
+    MockMap();
     auto original = std::make_shared<Object>();
     auto result = original;
     EXPECT_EQ(GetMap(&env_, env_.object, result, 0, true), ANI_OUT_OF_RANGE);
@@ -187,6 +215,38 @@ HWTEST_F(TaiheArrayTest, GetMapArray001, TestSize.Level1)
     ASSERT_TRUE(result);
     ASSERT_EQ(result->value_.count("x"), 1u);
     EXPECT_EQ(std::get<std::vector<uint8_t>>(result->value_.at("x")), std::vector<uint8_t> { 5 });
+}
+
+/**
+ * @tc.name: GetMapArray002
+ * @tc.desc: Verify that key, value and string lookup failures skip the entry and advance the iterator.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TaiheArrayTest, GetMapArray002, TestSize.Level1)
+{
+    auto checkSkipped = [this]() {
+        env_.calls = 0;
+        std::shared_ptr<Object> result;
+        ASSERT_EQ(GetMap(&env_, env_.object, result, 0, true), ANI_OK);
+        ASSERT_TRUE(result);
+        EXPECT_TRUE(result->value_.empty());
+        EXPECT_GT(env_.calls, 1);
+    };
+    MockMap();
+    env_.api.Object_GetFieldByName_Ref = [](ani_env *, ani_object, const char *, ani_ref *) {
+        return ANI_ERROR;
+    };
+    checkSkipped();
+    MockMap();
+    env_.api.Object_CallMethodByName_Ref_V = [](ani_env *, ani_object, const char *name, const char *, ani_ref *out,
+        va_list) {
+        *out = CurrentEnv().object;
+        return std::string_view(name) == "$_get" ? ANI_ERROR : ANI_OK;
+    };
+    checkSkipped();
+    MockMap();
+    env_.api.String_GetUTF8Size = [](ani_env *, ani_string, ani_size *) { return ANI_ERROR; };
+    checkSkipped();
 }
 
 /**
@@ -239,7 +299,7 @@ HWTEST_F(TaiheArrayTest, ConvertDetails001, TestSize.Level1)
     using Detail = taiheStruct::DetailsValue;
     UnifiedRecordTaihe record;
     record.AddEntry("general.plain-text", ChannelValue::make_string("original"));
-    auto check = [&](ChannelValue value) {
+    auto check = [this, &record](ChannelValue value) {
         record.AddEntry("general.plain-text", std::move(value));
         EXPECT_EQ(env_.errors, std::vector<int32_t> { PARAMETERSERROR });
         env_.errors.clear();

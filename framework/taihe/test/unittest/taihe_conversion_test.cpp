@@ -18,6 +18,7 @@
 #include "pixel_map.h"
 #include "taihe_common_utils.h"
 #include "unified_data_taihe.h"
+#include "want.h"
 
 using namespace testing::ext;
 
@@ -119,6 +120,72 @@ HWTEST_F(TaiheConversionTest, ConvertRecordData003, TestSize.Level1)
     EXPECT_TRUE(std::holds_alternative<std::nullptr_t>(ConvertValueType(&env_, "openharmony.want", value)));
     EXPECT_EQ(env_.pixelCalls, 0);
     EXPECT_EQ(env_.wantCalls, 0);
+}
+
+/**
+ * @tc.name: ConvertRecordData004
+ * @tc.desc: Verify that primitive values and a byte buffer are boxed as record objects.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TaiheConversionTest, ConvertRecordData004, TestSize.Level1)
+{
+    uint8_t byte = 0;
+    env_.buffer = &byte;
+    env_.api.CreateArrayBuffer = [](ani_env *, size_t length, void **data, ani_arraybuffer *out) {
+        if (length != sizeof(uint8_t)) {
+            return ANI_ERROR;
+        }
+        *data = CurrentEnv().buffer;
+        *out = CurrentEnv().Handle<ani_arraybuffer>();
+        return ANI_OK;
+    };
+    auto object = std::make_shared<Object>();
+    object->value_["double"] = 1.0;
+    object->value_["int"] = int32_t { 1 };
+    object->value_["long"] = int64_t { 1 };
+    object->value_["bool"] = true;
+    object->value_["string"] = std::string("text");
+    object->value_["bytes"] = std::vector<uint8_t> { 1 };
+    auto result = ConvertRecordData(object, 0);
+    ASSERT_EQ(result.get_tag(), RecordTag::recordMap);
+    const auto &entries = result.get_recordMap_ref();
+    ASSERT_EQ(entries.size(), object->value_.size());
+    for (const auto &entry : entries) {
+        EXPECT_EQ(entry.second.get_tag(), RecordTag::object);
+    }
+    EXPECT_EQ(byte, 1);
+}
+
+/**
+ * @tc.name: ConvertRecordData005
+ * @tc.desc: Verify that Want and PixelMap retain their object and null tags in both conversion paths.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TaiheConversionTest, ConvertRecordData005, TestSize.Level1)
+{
+    auto object = std::make_shared<Object>();
+    object->value_["want"] = std::make_shared<AAFwk::Want>();
+    object->value_["pixel"] = std::make_shared<Media::PixelMap>();
+    for (const auto &entry : object->value_) {
+        EXPECT_EQ(ConvertValueType(entry.second).get_tag(), ChannelTag::object);
+    }
+    auto result = ConvertRecordData(object, 0);
+    ASSERT_EQ(result.get_tag(), RecordTag::recordMap);
+    ASSERT_EQ(result.get_recordMap_ref().size(), object->value_.size());
+    for (const auto &entry : result.get_recordMap_ref()) {
+        EXPECT_EQ(entry.second.get_tag(), RecordTag::object);
+    }
+    object->value_["want"] = std::shared_ptr<AAFwk::Want>();
+    object->value_["pixel"] = std::shared_ptr<Media::PixelMap>();
+    for (const auto &entry : object->value_) {
+        EXPECT_EQ(ConvertValueType(entry.second).get_tag(), ChannelTag::nullType);
+    }
+    auto missing = ConvertRecordData(object, 0);
+    ASSERT_EQ(missing.get_tag(), RecordTag::recordMap);
+    ASSERT_EQ(missing.get_recordMap_ref().size(), object->value_.size());
+    for (const auto &entry : missing.get_recordMap_ref()) {
+        EXPECT_EQ(entry.second.get_tag(), RecordTag::nullType);
+    }
 }
 
 /**

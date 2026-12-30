@@ -20,22 +20,22 @@
 
 namespace OHOS::UDMF {
 namespace {
-thread_local AniEnvMock *current = nullptr;
+thread_local AniEnvMock *g_current = nullptr;
 }
 
 void TaiheTest::SetUp()
 {
-    current = &env_;
+    g_current = &env_;
 }
 
 void TaiheTest::TearDown()
 {
-    current = nullptr;
+    g_current = nullptr;
 }
 
 AniEnvMock &CurrentEnv()
 {
-    return *current;
+    return *g_current;
 }
 
 AniEnvMock::AniEnvMock()

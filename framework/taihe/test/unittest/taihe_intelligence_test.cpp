@@ -36,7 +36,7 @@ struct LibraryState {
     int closed = 0;
 };
 
-thread_local LibraryState library;
+thread_local LibraryState g_library;
 
 class ManagerMock : public IAipCoreManagerImpl {
 public:
@@ -70,14 +70,14 @@ public:
 
 IAipCoreManager *CreateManagerMock()
 {
-    ++library.created;
+    ++g_library.created;
     return new ManagerMock();
 }
 
 void DestroyManagerMock(const IAipCoreManager *manager)
 {
     delete manager;
-    ++library.destroyed;
+    ++g_library.destroyed;
 }
 
 class TaiheIntelligenceTest : public OHOS::UDMF::TaiheTest {
@@ -85,7 +85,7 @@ protected:
     void SetUp() override
     {
         TaiheTest::SetUp();
-        library = {};
+        g_library = {};
     }
 
     th::ModelConfig config_ { th::ModelVersion::key_t::BASIC_MODEL, false, {}, {}, {} };
@@ -94,17 +94,21 @@ protected:
 
 // Only redirect the model library. Other dynamic loader calls keep their normal behavior.
 extern "C" {
-char *__real_realpath(const char *, char *);
-void *__real_dlopen(const char *, int);
-void *__real_dlsym(void *, const char *);
-int __real_dlclose(void *);
+char *RealRealpath(const char *, char *) asm("__real_realpath");
+void *RealDlopen(const char *, int) asm("__real_dlopen");
+void *RealDlsym(void *, const char *) asm("__real_dlsym");
+int RealDlclose(void *) asm("__real_dlclose");
+char *WrapRealpath(const char *, char *) asm("__wrap_realpath");
+void *WrapDlopen(const char *, int) asm("__wrap_dlopen");
+void *WrapDlsym(void *, const char *) asm("__wrap_dlsym");
+int WrapDlclose(void *) asm("__wrap_dlclose");
 
-char *__wrap_realpath(const char *path, char *resolved)
+char *WrapRealpath(const char *path, char *resolved)
 {
     if (!path || !resolved || std::string_view(path).find(LIBRARY_NAME) == std::string_view::npos) {
-        return __real_realpath(path, resolved);
+        return RealRealpath(path, resolved);
     }
-    if (!library.available) {
+    if (!g_library.available) {
         return nullptr;
     }
     static_assert(LIBRARY_NAME.size() < PATH_MAX);
@@ -112,15 +116,15 @@ char *__wrap_realpath(const char *path, char *resolved)
     return resolved;
 }
 
-void *__wrap_dlopen(const char *path, int flags)
+void *WrapDlopen(const char *path, int flags)
 {
-    return path && path == LIBRARY_NAME ? &library : __real_dlopen(path, flags);
+    return path && path == LIBRARY_NAME ? &g_library : RealDlopen(path, flags);
 }
 
-void *__wrap_dlsym(void *handle, const char *name)
+void *WrapDlsym(void *handle, const char *name)
 {
-    if (handle != &library) {
-        return __real_dlsym(handle, name);
+    if (handle != &g_library) {
+        return RealDlsym(handle, name);
     }
     if (std::string_view(name) == "Create") {
         return reinterpret_cast<void *>(CreateManagerMock);
@@ -128,13 +132,13 @@ void *__wrap_dlsym(void *handle, const char *name)
     return std::string_view(name) == "Destroy" ? reinterpret_cast<void *>(DestroyManagerMock) : nullptr;
 }
 
-int __wrap_dlclose(void *handle)
+int WrapDlclose(void *handle)
 {
-    if (handle != &library) {
-        return __real_dlclose(handle);
+    if (handle != &g_library) {
+        return RealDlclose(handle);
     }
-    ++library.closed;
-    EXPECT_EQ(library.closed, library.destroyed);
+    ++g_library.closed;
+    EXPECT_EQ(g_library.closed, g_library.destroyed);
     return 0;
 }
 }
@@ -152,14 +156,14 @@ HWTEST_F(TaiheIntelligenceTest, ShareTextManager001, TestSize.Level1)
         auto parts = splitTextSync("test", { 4, 0.0 });
         ASSERT_EQ(parts.size(), 1u);
         EXPECT_EQ(std::string(parts[0]), "test");
-        EXPECT_EQ(library.created, 1);
-        EXPECT_EQ(library.destroyed, 0);
+        EXPECT_EQ(g_library.created, 1);
+        EXPECT_EQ(g_library.destroyed, 0);
         EXPECT_TRUE(env_.errors.empty());
     }
-    EXPECT_EQ(library.closed, 1);
+    EXPECT_EQ(g_library.closed, 1);
     EXPECT_EQ(getSupportedCloudModelSync().size(), 1u);
-    EXPECT_EQ(library.created, 2);
-    EXPECT_EQ(library.closed, 2);
+    EXPECT_EQ(g_library.created, 2);
+    EXPECT_EQ(g_library.closed, 2);
 }
 
 /**
@@ -174,12 +178,12 @@ HWTEST_F(TaiheIntelligenceTest, ShareImageManager001, TestSize.Level1)
         {
             auto second = getImageEmbeddingModelSync(config_);
             TextEmbeddingImpl text;
-            EXPECT_EQ(library.created, 2);
+            EXPECT_EQ(g_library.created, 2);
             EXPECT_TRUE(env_.errors.empty());
         }
-        EXPECT_EQ(library.closed, 1);
+        EXPECT_EQ(g_library.closed, 1);
     }
-    EXPECT_EQ(library.closed, 2);
+    EXPECT_EQ(g_library.closed, 2);
 }
 
 /**
@@ -189,10 +193,10 @@ HWTEST_F(TaiheIntelligenceTest, ShareImageManager001, TestSize.Level1)
  */
 HWTEST_F(TaiheIntelligenceTest, ModelUnavailable001, TestSize.Level1)
 {
-    library.available = false;
+    g_library.available = false;
     EXPECT_EQ(splitTextSync("test", { 4, 0.0 }).size(), 0u);
     EXPECT_EQ(env_.errors, std::vector<int32_t> { DEVICE_EXCEPTION });
-    EXPECT_EQ(library.created, 0);
-    EXPECT_EQ(library.closed, 0);
+    EXPECT_EQ(g_library.created, 0);
+    EXPECT_EQ(g_library.closed, 0);
 }
 } // namespace intelligence
