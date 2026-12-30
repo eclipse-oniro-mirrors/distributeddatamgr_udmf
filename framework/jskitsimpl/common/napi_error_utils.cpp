@@ -20,12 +20,15 @@ namespace UDMF {
 using NapiErrorCode = OHOS::UDMF::NapiErrorCode;
 
 static constexpr NapiErrorCode JS_ERROR_CODE_MSGS[] = {
-    { Status::E_NO_PERMISSION, 201, "Permission denied!" },
-    { Status::E_INVALID_PARAMETERS, 401, "Parameter error." },
+    { Status::E_NO_PERMISSION, 201,
+      "Permission verification failed. The application does not have the permission required to call the API." },
+    { Status::E_INVALID_PARAMETERS, 401,
+      "Parameter error. Possible causes: 1. Mandatory parameters are left unspecified; "
+      "2. Incorrect parameter types; 3. Parameter verification failed." },
     { Status::E_SETTINGS_EXISTED, 20400001,
       "Settings already exist. To reconfigure, remove the existing sharing options." },
     { Status::E_NO_SYSTEM_PERMISSION, 202,
-      "Permission denied, application which is not a system application uses system API." },
+      "Permission verification failed. A non-system application calls a system API." },
     { Status::E_FORMAT_ERROR, 20400002, "The format of one or more typeDescriptor are invalid." },
     { Status::E_CONTENT_ERROR, 20400003, "The content of one or more typeDescriptor violate rules." },
     { Status::E_INVALID_TYPE_ID, 20400004, "One or more typeIds are invalid or do not exist." },
@@ -54,11 +57,15 @@ Status GenerateNapiError(Status error, int32_t &errCode, std::string &errMessage
         errCode = napiError.jsCode;
         errMessage = napiError.message;
     } else {
-        // unmatched status: keep a generic message so failures stay diagnosable
+        // Unmapped internal status: the thrown code stays generic, but the internal status is
+        // kept as the diagnostic cause so that the message still states what and why.
+        auto statusName = ERROR_MAP.find(error);
+        std::string cause = statusName != ERROR_MAP.end() ? statusName->second : std::to_string(error);
         errCode = -1;
-        errMessage = "Internal error.";
+        errMessage = "Internal error: " + cause + ".";
     }
-    LOG_DEBUG(UDMF_KITS_NAPI, "GenerateNapiError errCode is %{public}d", errCode);
+    LOG_ERROR(UDMF_KITS_NAPI, "GenerateNapiError, status: %{public}d, jsCode: %{public}d, message: %{public}s", error,
+        errCode, errMessage.c_str());
     if (errCode == 0) {
         return Status::E_OK;
     }
@@ -86,9 +93,14 @@ void ThrowNapiError(napi_env env, int32_t status, const std::string &errMessage,
 
     std::string message(napiError.message);
     if (isParamsCheck) {
-        auto paramsCheckError = 401;
-        napiError.jsCode = paramsCheckError;
-        message += errMessage;
+        auto paramsCheckError = GetErrorCode(Status::E_INVALID_PARAMETERS);
+        if (paramsCheckError.has_value()) {
+            napiError.jsCode = paramsCheckError.value().jsCode;
+            message = paramsCheckError.value().message;
+        } else {
+            napiError.jsCode = 401;
+            message = "Parameter error.";
+        }
     }
 
     std::string jsCode;
@@ -97,7 +109,7 @@ void ThrowNapiError(napi_env env, int32_t status, const std::string &errMessage,
     } else {
         jsCode = std::to_string(napiError.jsCode);
     }
-    LOG_INFO(UDMF_KITS_NAPI, "ThrowNapiError, status:%{public}d, jsCode: %{public}s, message: %{public}s",
+    LOG_ERROR(UDMF_KITS_NAPI, "ThrowNapiError, status:%{public}d, jsCode: %{public}s, message: %{public}s",
              status, jsCode.c_str(), errMessage.c_str());
     napi_throw_error(env, jsCode.c_str(), message.c_str());
 }
