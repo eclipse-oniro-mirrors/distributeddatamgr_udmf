@@ -95,14 +95,10 @@ void ThrowNapiError(napi_env env, int32_t status, const std::string &errMessage,
 
     std::string message(napiError.message);
     if (isParamsCheck) {
-        auto paramsCheckError = GetErrorCode(Status::E_INVALID_PARAMETERS);
-        if (paramsCheckError.has_value()) {
-            napiError.jsCode = paramsCheckError.value().jsCode;
-            message = paramsCheckError.value().message;
-        } else {
-            napiError.jsCode = INVALID_PARAMETERS_JS_CODE;
-            message = "Parameter error.";
-        }
+        const auto paramsError = GetErrorCode(Status::E_INVALID_PARAMETERS).value_or(
+            NapiErrorCode{ Status::E_INVALID_PARAMETERS, INVALID_PARAMETERS_JS_CODE, "Parameter error." });
+        napiError.jsCode = paramsError.jsCode;
+        message = std::string(paramsError.message) + errMessage;
     }
 
     std::string jsCode;
@@ -112,7 +108,7 @@ void ThrowNapiError(napi_env env, int32_t status, const std::string &errMessage,
         jsCode = std::to_string(napiError.jsCode);
     }
     LOG_ERROR(UDMF_KITS_NAPI, "ThrowNapiError, status:%{public}d, jsCode: %{public}s, message: %{public}s",
-        status, jsCode.c_str(), errMessage.c_str());
+        status, jsCode.c_str(), message.c_str());
     napi_throw_error(env, jsCode.c_str(), message.c_str());
 }
 } // namespace UDMF
