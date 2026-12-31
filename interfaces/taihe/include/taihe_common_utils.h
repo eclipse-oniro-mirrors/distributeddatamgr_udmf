@@ -38,6 +38,9 @@ static constexpr int NO_SYSTEM_PERMISSION = 202;
 static constexpr int INVALID_TYPE_ID = 20400004;
 static constexpr int FORMAT_ERROR = 20400002;
 static constexpr int CONTENT_ERROR = 20400003;
+static constexpr const char *PARAM_ERROR_MSG =
+    "Parameter error. Possible causes: 1. Mandatory parameters are left unspecified; "
+    "2. Incorrect parameter types; 3. Parameter verification failed.";
 extern const std::unordered_map<Status, std::pair<int, const char*>> REG_ERR_MAP;
 void HandleStatus(const std::unordered_map<Status, std::pair<int, const char*>> &errMap, Status status,
     const char* defaultMsg);
