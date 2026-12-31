@@ -65,8 +65,11 @@ UnifiedDataTaihe::UnifiedDataTaihe()
     this->value_ = std::make_shared<UnifiedData>();
     auto properties = this->value_->GetProperties();
     ani_object aniTimeStamp {};
-    SetTimestamp(taihe::get_env(), properties->timestamp, aniTimeStamp);
-    this->propertiesValue_.timestamp = ::taihe::optional<uintptr_t>::make(reinterpret_cast<uintptr_t>(aniTimeStamp));
+    if (SetTimestamp(taihe::get_env(), properties->timestamp, aniTimeStamp) == ANI_OK && aniTimeStamp) {
+        this->propertiesValue_.timestamp.emplace(reinterpret_cast<uintptr_t>(aniTimeStamp));
+    } else {
+        this->propertiesValue_.timestamp = {};
+    }
 }
 
 void UnifiedDataTaihe::AddRecord(::taiheChannel::AllRecords const& unifiedRecord)
@@ -325,8 +328,11 @@ bool UnifiedDataTaihe::HasType(::taihe::string_view type)
     }
     auto properties = this->value_->GetProperties();
     ani_object aniTimeStamp {};
-    SetTimestamp(taihe::get_env(), properties->timestamp, aniTimeStamp);
-    this->propertiesValue_.timestamp = ::taihe::optional<uintptr_t>::make(reinterpret_cast<uintptr_t>(aniTimeStamp));
+    if (SetTimestamp(taihe::get_env(), properties->timestamp, aniTimeStamp) == ANI_OK && aniTimeStamp) {
+        this->propertiesValue_.timestamp.emplace(reinterpret_cast<uintptr_t>(aniTimeStamp));
+    } else {
+        this->propertiesValue_.timestamp = {};
+    }
     return this->propertiesValue_;
 }
 

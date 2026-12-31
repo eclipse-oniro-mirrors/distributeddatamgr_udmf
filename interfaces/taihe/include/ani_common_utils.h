@@ -16,6 +16,8 @@
 #ifndef UDMF_ANI_COMMON_UTILS_H
 #define UDMF_ANI_COMMON_UTILS_H
 
+#include <atomic>
+#include <memory>
 #include "ani.h"
 #include "async_task_params.h"
 #include "logger.h"
@@ -58,6 +60,7 @@ private:
     bool attached_ = false;
 };
 
+static constexpr int MAX_DATA_BYTES = 100 * 1024 * 1024;
 static constexpr int MAX_RECURSIVE = 20;
 enum ObjectType : int32_t {
     OBJ_UNDEFINED = 0,
@@ -73,6 +76,15 @@ enum ObjectType : int32_t {
     OBJ_OBJECT,
     OBJ_BUTT,
 };
+struct AniCallback final {
+    AniCallback(ani_vm *vm, ani_fn_object callback) : vm(vm), callback(callback) {}
+    ~AniCallback();
+
+    ani_vm *const vm;
+    std::atomic<ani_fn_object> callback;
+};
+
+std::shared_ptr<AniCallback> SaveCallback(ani_env *env, ani_fn_object callback);
 ani_ref WrapMapParams(ani_env *env, const std::map<std::string, int64_t> &mapParams);
 ani_status SetInt(ani_env *env, int32_t value, ani_object &intObj);
 ani_status SetLong(ani_env *env, int64_t value, ani_object &longObj);
@@ -97,11 +109,14 @@ ani_status GetString(ani_env *env, ani_object in, std::string &out);
 ani_status GetBool(ani_env *env, ani_object in, bool &out);
 ani_status GetArrayBuffer(ani_env *env, ani_object in, std::vector<uint8_t> &out);
 ani_status GetUint8Array(ani_env *env, ani_object in, std::vector<uint8_t> &out);
-ani_status GetMap(ani_env *env, ani_object in, std::shared_ptr<Object> &out, int depth);
+ani_status GetMap(ani_env *env, ani_object in, std::shared_ptr<Object> &out, int depth,
+    bool rejectOversized = false);
 ani_status GetSet(ani_env *env, ani_object in, std::set<std::string> &out);
 ani_status GetAcceptableInfo(ani_env *env, ani_object in, DataLoadInfo &out);
-ani_status GetObject(ani_env *env, ani_object in, ValueType &out, int depth);
-ani_status ConverObject(ani_env *env, ani_object object, ValueType &valueType, int depth);
+ani_status GetObject(ani_env *env, ani_object in, ValueType &out, int depth,
+    bool rejectOversized = false);
+ani_status ConverObject(ani_env *env, ani_object object, ValueType &valueType, int depth,
+    bool rejectOversized = false);
 bool IsNullOrUndefined(ani_env *env, ani_object aniObj);
 
 } // namespace UDMF

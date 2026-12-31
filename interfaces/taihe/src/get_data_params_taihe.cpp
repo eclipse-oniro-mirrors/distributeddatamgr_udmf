@@ -22,27 +22,6 @@
 
 namespace OHOS {
 namespace UDMF {
-namespace {
-struct ProgressCallback {
-    ~ProgressCallback()
-    {
-        if (callback == nullptr) {
-            return;
-        }
-        ScopedAniEnv scopedEnv(vm);
-        auto env = scopedEnv.Get();
-        if (env != nullptr) {
-            env->GlobalReference_Delete(callback);
-        } else {
-            LOG_ERROR(UDMF_ANI, "Cannot release progress listener");
-        }
-    }
-
-    ani_vm *vm = nullptr;
-    ani_ref callback = nullptr;
-};
-} // namespace
-
 bool GetDataParamsTaihe::Convert2NativeValue(ani_env *env, ani_object in,
     GetDataParams &getDataParams, const std::string &key)
 {
@@ -73,10 +52,14 @@ bool GetDataParamsTaihe::Convert2NativeValue(ani_env *env, ani_object in,
 
 bool GetDataParamsTaihe::SetProgressIndicator(ani_env *env, ani_object in, GetDataParams &getDataParams)
 {
-    ani_ref progressIndicator;
+    ani_ref progressIndicator {};
     auto status = env->Object_GetPropertyByName_Ref(in, "progressIndicator", &progressIndicator);
     if (status != ANI_OK) {
         LOG_ERROR(UDMF_ANI, "Object_GetPropertyByName_Ref failed.");
+        return false;
+    }
+    if (!progressIndicator || IsNullOrUndefined(env, static_cast<ani_object>(progressIndicator))) {
+        LOG_ERROR(UDMF_ANI, "progressIndicator is null or undefined.");
         return false;
     }
     ani_int progressIndicatorValue;
@@ -166,9 +149,8 @@ bool GetDataParamsTaihe::SetAcceptableInfo(ani_env *env, ani_object in, GetDataP
 bool GetDataParamsTaihe::SetProgressListener(ani_env *env, GetDataParams &getDataParams,
     ani_fn_object callback, const std::string &)
 {
-    auto listener = std::make_shared<ProgressCallback>();
-    if (env->GetVM(&listener->vm) != ANI_OK || listener->vm == nullptr ||
-        env->GlobalReference_Create(callback, &listener->callback) != ANI_OK) {
+    auto listener = SaveCallback(env, callback);
+    if (!listener) {
         LOG_ERROR(UDMF_ANI, "Create progress listener failed.");
         return false;
     }
@@ -179,11 +161,26 @@ bool GetDataParamsTaihe::SetProgressListener(ani_env *env, GetDataParams &getDat
             LOG_ERROR(UDMF_ANI, "AttachCurrentThread failed.");
             return;
         }
-        ani_object aniData = AniConverter::WrapUnifiedData(workerEnv, data);
         ani_object aniProgress = AniConverter::WrapProgressInfo(workerEnv, progressInfo);
+        if (!aniProgress) {
+            LOG_ERROR(UDMF_ANI, "Failed to wrap progress notification.");
+            return;
+        }
+        ani_ref aniData = nullptr;
+        if (data) {
+            ani_object wrapped = nullptr;
+            if (!AniConverter::TryWrapUnifiedData(workerEnv, data, wrapped)) {
+                LOG_ERROR(UDMF_ANI, "Failed to wrap progress data.");
+                return;
+            }
+            aniData = wrapped;
+        } else if (workerEnv->GetNull(&aniData) != ANI_OK) {
+            LOG_ERROR(UDMF_ANI, "Failed to get null reference.");
+            return;
+        }
         std::vector<ani_ref> listenerArgs({aniProgress, aniData});
         ani_ref result;
-        auto status = workerEnv->FunctionalObject_Call(static_cast<ani_fn_object>(listener->callback),
+        auto status = workerEnv->FunctionalObject_Call(listener->callback.load(),
             listenerArgs.size(), listenerArgs.data(), &result);
         if (status != ANI_OK) {
             LOG_ERROR(UDMF_ANI, "FunctionalObject_Call failed, status=%{public}d", status);

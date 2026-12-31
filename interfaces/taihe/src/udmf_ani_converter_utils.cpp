@@ -46,43 +46,54 @@ std::shared_ptr<UnifiedData> AniConverter::UnwrapUnifiedData(ani_env *env, ani_o
 
 ani_object AniConverter::WrapUnifiedData(ani_env *env, std::shared_ptr<UnifiedData> unifiedData)
 {
-    ani_object obj = {};
+    ani_object obj = nullptr;
+    TryWrapUnifiedData(env, unifiedData, obj);
+    return obj;
+}
+
+bool AniConverter::TryWrapUnifiedData(ani_env *env, const std::shared_ptr<UnifiedData> &unifiedData, ani_object &obj)
+{
     ani_class cls;
-    if (ANI_OK!= env->FindClass("@ohos.data.unifiedDataChannel.unifiedDataChannel.UnifiedData", &cls)) {
+    if (ANI_OK != env->FindClass("@ohos.data.unifiedDataChannel.unifiedDataChannel.UnifiedData", &cls)) {
         LOG_ERROR(UDMF_ANI, "Find class fail");
-        return obj;
+        return false;
     }
     ani_method ctor;
     if (ANI_OK != env->Class_FindMethod(cls, "<ctor>", ":", &ctor)) {
         LOG_ERROR(UDMF_ANI, "Find method fail");
-        return obj;
+        return false;
     }
-    if (ANI_OK != env->Object_New(cls, ctor, &obj)) {
+    if (ANI_OK != env->Object_New(cls, ctor, &obj) || !obj) {
         LOG_ERROR(UDMF_ANI, "Create object fail");
-        return obj;
+        return false;
     }
     ani_long ptr;
     if (ANI_OK != env->Object_CallMethodByName_Long(obj, GET_INNER_METHOED_NAME, nullptr, &ptr)) {
         LOG_ERROR(UDMF_ANI, "Call getInner method fail");
-        return obj;
+        return false;
     }
     auto unifiedDataImplPtr = reinterpret_cast<UnifiedDataTaihe*>(ptr);
     if (unifiedDataImplPtr == nullptr) {
         LOG_ERROR(UDMF_ANI, "UnifiedDataImplPtr is null.");
-        return obj;
+        return false;
     }
     unifiedDataImplPtr->value_ = unifiedData;
-    return obj;
+    return true;
 }
 
 ani_object AniConverter::WrapProgressInfo(ani_env *env, ProgressInfo info)
 {
     ani_object obj = {};
     ani_int progress = info.progress;
-    ani_enum ani_field_status_cls;
-    env->FindEnum("@ohos.data.unifiedDataChannel.unifiedDataChannel.ListenerStatus", &ani_field_status_cls);
-    ani_enum_item status;
-    env->Enum_GetEnumItemByIndex(ani_field_status_cls, (ani_size)info.progressStatus, &status);
+    const auto listenerStatus = ::taiheChannel::ListenerStatus::from_value(info.progressStatus);
+    ani_enum statusClass {};
+    ani_enum_item status {};
+    if (!listenerStatus.is_valid() ||
+        env->FindEnum("@ohos.data.unifiedDataChannel.unifiedDataChannel.ListenerStatus", &statusClass) != ANI_OK ||
+        env->Enum_GetEnumItemByIndex(statusClass, static_cast<ani_size>(listenerStatus.get_key()), &status) != ANI_OK) {
+        LOG_ERROR(UDMF_ANI, "Cannot resolve listener status.");
+        return nullptr;
+    }
     ani_class cls;
     if (ANI_OK!= env->FindClass("@ohos.data.unifiedDataChannel.unifiedDataChannel.ProgressInfoInner", &cls)) {
         LOG_ERROR(UDMF_ANI, "Find class fail");
@@ -192,7 +203,7 @@ ani_object AniConverter::WrapSummary(ani_env *env, std::shared_ptr<Summary> summ
 
 GetDataParams AniConverter::UnwrapGetDataParams(ani_env *env, ani_object object, const std::string &key)
 {
-    GetDataParams params;
+    GetDataParams params {};
     GetDataParamsTaihe::Convert2NativeValue(env, object, params, key);
     return params;
 }
@@ -200,7 +211,9 @@ GetDataParams AniConverter::UnwrapGetDataParams(ani_env *env, ani_object object,
 DataLoadParams AniConverter::UnwrapDataLoadParams(ani_env *env, ani_object object)
 {
     DataLoadParams params;
-    DataLoadParamsTaihe::Convert2NativeValue(env, object, params);
+    if (!DataLoadParamsTaihe::Convert2NativeValue(env, object, params)) {
+        return {};
+    }
     return params;
 }
 } // namespace UDMF

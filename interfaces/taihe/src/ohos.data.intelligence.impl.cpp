@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <mutex>
 #include "data_intelligence_impl.h"
 #include "logger.h"
 
@@ -33,11 +34,7 @@ constexpr const char *AIP_MANAGER_PATH = "/system/lib64/platformsdk/libaip_core.
 #else
 constexpr const char *AIP_MANAGER_PATH = "/system/lib/platformsdk/libaip_core.z.so";
 #endif
-OHOS::DataIntelligence::AipCoreManagerHandle textAipCoreMgrHandle_{};
-OHOS::DataIntelligence::AipCoreManagerHandle imgAipCoreMgrHandle_{};
-OHOS::DataIntelligence::IAipCoreManager* textAipCoreManager_ = nullptr;
-OHOS::DataIntelligence::IAipCoreManager *imageAipCoreManager_ = nullptr;
-
+namespace {
 bool LoadAlgoLibrary(const std::string &fileName, OHOS::DataIntelligence::AipCoreManagerHandle &managerHandle)
 {
     if (managerHandle.handle != nullptr) {
@@ -70,45 +67,45 @@ bool LoadAlgoLibrary(const std::string &fileName, OHOS::DataIntelligence::AipCor
     }
     managerHandle.pAipManager = managerHandle.create();
     if (managerHandle.pAipManager == nullptr) {
+        dlclose(managerHandle.handle);
+        managerHandle.Clear();
         return false;
     }
     return true;
 }
 
-bool UnLoadAlgoLibrary(OHOS::DataIntelligence::AipCoreManagerHandle &managerHandle)
+std::shared_ptr<OHOS::DataIntelligence::IAipCoreManager> CreateManager()
 {
-    if (managerHandle.handle == nullptr) {
-        LOG_ERROR(UDMF_ANI, "handle is nullptr");
-        return false;
-    }
-
-    if (managerHandle.pAipManager != nullptr && managerHandle.destroy != nullptr) {
-        managerHandle.destroy(managerHandle.pAipManager);
-        managerHandle.pAipManager = nullptr;
-    }
-
-    dlclose(managerHandle.handle);
-    managerHandle.Clear();
-    return true;
-}
-
-TextEmbeddingImpl::TextEmbeddingImpl()
-{
-    if (!LoadAlgoLibrary(AIP_MANAGER_PATH, textAipCoreMgrHandle_)) {
+    OHOS::DataIntelligence::AipCoreManagerHandle handle;
+    if (!LoadAlgoLibrary(AIP_MANAGER_PATH, handle)) {
         LOG_ERROR(UDMF_ANI, "LoadAlgoLibrary failed");
+        return std::make_shared<OHOS::DataIntelligence::IAipCoreManagerImpl>();
     }
-    if (textAipCoreMgrHandle_.pAipManager) {
-        textAipCoreManager_ = textAipCoreMgrHandle_.pAipManager;
-    } else {
-        textAipCoreManager_ = new (std::nothrow) OHOS::DataIntelligence::IAipCoreManagerImpl();
-    }
-};
-
-TextEmbeddingImpl::~TextEmbeddingImpl()
-{
-    UnLoadAlgoLibrary(textAipCoreMgrHandle_);
-    textAipCoreManager_ = nullptr;
+    return {handle.pAipManager, [handle](OHOS::DataIntelligence::IAipCoreManager *manager) {
+        handle.destroy(manager);
+        dlclose(handle.handle);
+    }};
 }
+
+// Share each model manager only while a holder or a synchronous operation needs it.
+template<typename Model>
+std::shared_ptr<OHOS::DataIntelligence::IAipCoreManager> GetManager()
+{
+    static std::mutex mutex;
+    static std::weak_ptr<OHOS::DataIntelligence::IAipCoreManager> cached;
+    std::lock_guard<std::mutex> lock(mutex);
+    auto manager = cached.lock();
+    if (!manager) {
+        manager = CreateManager();
+        cached = manager;
+    }
+    return manager;
+}
+} // namespace
+
+TextEmbeddingImpl::TextEmbeddingImpl() : TextEmbeddingImpl(GetManager<TextEmbeddingImpl>()) {}
+
+TextEmbeddingImpl::~TextEmbeddingImpl() = default;
 
 void TextEmbeddingImpl::loadModel()
 {
@@ -201,23 +198,9 @@ void TextEmbeddingImpl::releaseModel()
     return ::taihe::array<::taihe::array<double>>(res);
 }
 
-ImageEmbeddingImpl::ImageEmbeddingImpl()
-{
-    if (!LoadAlgoLibrary(AIP_MANAGER_PATH, imgAipCoreMgrHandle_)) {
-        LOG_ERROR(UDMF_ANI, "LoadAlgoLibrary failed");
-    }
-    if (imgAipCoreMgrHandle_.pAipManager) {
-        imageAipCoreManager_ = imgAipCoreMgrHandle_.pAipManager;
-    } else {
-        imageAipCoreManager_ = new (std::nothrow) OHOS::DataIntelligence::IAipCoreManagerImpl();
-    }
-}
+ImageEmbeddingImpl::ImageEmbeddingImpl() : ImageEmbeddingImpl(GetManager<ImageEmbeddingImpl>()) {}
 
-ImageEmbeddingImpl::~ImageEmbeddingImpl()
-{
-    UnLoadAlgoLibrary(imgAipCoreMgrHandle_);
-    imageAipCoreManager_ = nullptr;
-}
+ImageEmbeddingImpl::~ImageEmbeddingImpl() = default;
 
 void ImageEmbeddingImpl::loadModel()
 {
@@ -293,12 +276,11 @@ OHOS::DataIntelligence::NetworkSyncPolicy ConvertNetworkSyncPolicy(::ohos::data:
 ::ohos::data::intelligence::TextEmbedding getTextEmbeddingModelSync(
     ::ohos::data::intelligence::ModelConfig const& config)
 {
-    ::ohos::data::intelligence::TextEmbedding textEmbed =
-        taihe::make_holder<TextEmbeddingImpl, ::ohos::data::intelligence::TextEmbedding>();
-    if (!textAipCoreManager_) {
-        LOG_ERROR(UDMF_ANI, "textAipCoreManager_ is nullptr");
+    auto manager = GetManager<TextEmbeddingImpl>();
+    if (!manager) {
+        LOG_ERROR(UDMF_ANI, "manager is nullptr");
         taihe::set_business_error(PARAMETERS_ERROR, "check param error.");
-        return ::taihe::make_holder<TextEmbeddingImpl, ::ohos::data::intelligence::TextEmbedding>();
+        return ::taihe::make_holder<TextEmbeddingImpl, ::ohos::data::intelligence::TextEmbedding>(manager);
     }
     OHOS::DataIntelligence::ModelConfigData cfgData {
         .versionValue = static_cast<int32_t>(config.version),
@@ -317,7 +299,7 @@ OHOS::DataIntelligence::NetworkSyncPolicy ConvertNetworkSyncPolicy(::ohos::data:
     if (config.networkPolicy.has_value()) {
         cfgData.syncPolicyValue = ConvertNetworkSyncPolicy(config.networkPolicy.value());
     }
-    int32_t ret = textAipCoreManager_->InitTextModel(cfgData);
+    int32_t ret = manager->InitTextModel(cfgData);
     if (ret != ERR_OK) {
         LOG_ERROR(UDMF_ANI, "GetTextEmbeddingModel failed! ret:%{public}d", ret);
         if (ret == DEVICE_EXCEPTION_ERROR) {
@@ -325,24 +307,22 @@ OHOS::DataIntelligence::NetworkSyncPolicy ConvertNetworkSyncPolicy(::ohos::data:
         } else {
             taihe::set_business_error(RET_INNER_ERROR, "Inner error.");
         }
-        return taihe::make_holder<TextEmbeddingImpl, ::ohos::data::intelligence::TextEmbedding>();
+        return taihe::make_holder<TextEmbeddingImpl, ::ohos::data::intelligence::TextEmbedding>(manager);
     }
-    return textEmbed;
+    return taihe::make_holder<TextEmbeddingImpl, ::ohos::data::intelligence::TextEmbedding>(manager);
 }
 
 ::taihe::array<::ohos::data::intelligence::CloudModelInfo> getSupportedCloudModelSync()
 {
-    ::ohos::data::intelligence::TextEmbedding textEmbed =
-        taihe::make_holder<TextEmbeddingImpl, ::ohos::data::intelligence::TextEmbedding>();
-    (void)textEmbed;
-    if (!textAipCoreManager_) {
-        LOG_ERROR(UDMF_ANI, "textAipCoreManager_ is nullptr");
+    auto manager = GetManager<TextEmbeddingImpl>();
+    if (!manager) {
+        LOG_ERROR(UDMF_ANI, "manager is nullptr");
         taihe::set_business_error(PARAMETERS_ERROR, "check param error.");
         return ::taihe::array<::ohos::data::intelligence::CloudModelInfo>(nullptr, 0);
     }
 
     std::vector<OHOS::DataIntelligence::CloudModelInfo> result;
-    int32_t ret = textAipCoreManager_->GetSupportedCloudModel(result);
+    int32_t ret = manager->GetSupportedCloudModel(result);
     if (ret != ERR_OK) {
         LOG_ERROR(UDMF_ANI, "GetSupportedCloudModel failed! ret:%{public}d", ret);
         if (ret == DEVICE_EXCEPTION_ERROR) {
@@ -371,17 +351,16 @@ OHOS::DataIntelligence::NetworkSyncPolicy ConvertNetworkSyncPolicy(::ohos::data:
 ::ohos::data::intelligence::ImageEmbedding getImageEmbeddingModelSync(
     ::ohos::data::intelligence::ModelConfig const& config)
 {
-    ::ohos::data::intelligence::ImageEmbedding imageEmbed =
-        taihe::make_holder<ImageEmbeddingImpl, ::ohos::data::intelligence::ImageEmbedding>();
+    auto manager = GetManager<ImageEmbeddingImpl>();
     if (config.modelInfo.has_value() || config.networkPolicy.has_value()) {
         LOG_ERROR(UDMF_ANI, "config param check failed, modelInfo or networkPolicy should not have value");
         taihe::set_business_error(PARAMETERS_ERROR, "check param error.");
-        return taihe::make_holder<ImageEmbeddingImpl, ::ohos::data::intelligence::ImageEmbedding>();
+        return taihe::make_holder<ImageEmbeddingImpl, ::ohos::data::intelligence::ImageEmbedding>(manager);
     }
-    if (!imageAipCoreManager_) {
-        LOG_ERROR(UDMF_ANI, "imageAipCoreManager_ is nullptr");
+    if (!manager) {
+        LOG_ERROR(UDMF_ANI, "manager is nullptr");
         taihe::set_business_error(PARAMETERS_ERROR, "check param error.");
-        return taihe::make_holder<ImageEmbeddingImpl, ::ohos::data::intelligence::ImageEmbedding>();
+        return taihe::make_holder<ImageEmbeddingImpl, ::ohos::data::intelligence::ImageEmbedding>(manager);
     }
     OHOS::DataIntelligence::ModelConfigData cfgData {
         .versionValue = static_cast<int32_t>(config.version),
@@ -391,7 +370,7 @@ OHOS::DataIntelligence::NetworkSyncPolicy ConvertNetworkSyncPolicy(::ohos::data:
     if (config.isNpuAvailable && config.cachePath.has_value()) {
         cfgData.cachePathValue = std::string(config.cachePath.value());
     }
-    int32_t ret = imageAipCoreManager_->InitImageModel(cfgData);
+    int32_t ret = manager->InitImageModel(cfgData);
     if (ret != ERR_OK) {
         LOG_ERROR(UDMF_ANI, "getImageEmbeddingModel failed! ret:%{public}d", ret);
         if (ret == DEVICE_EXCEPTION_ERROR) {
@@ -399,22 +378,21 @@ OHOS::DataIntelligence::NetworkSyncPolicy ConvertNetworkSyncPolicy(::ohos::data:
         } else {
             taihe::set_business_error(RET_INNER_ERROR, "Inner error.");
         }
-        return taihe::make_holder<ImageEmbeddingImpl, ::ohos::data::intelligence::ImageEmbedding>();
+        return taihe::make_holder<ImageEmbeddingImpl, ::ohos::data::intelligence::ImageEmbedding>(manager);
     }
-    return imageEmbed;
+    return taihe::make_holder<ImageEmbeddingImpl, ::ohos::data::intelligence::ImageEmbedding>(manager);
 }
 
 ::taihe::array<::taihe::string> splitTextSync(::taihe::string_view text,
     ::ohos::data::intelligence::SplitConfig const& config)
 {
-    ::ohos::data::intelligence::TextEmbedding textEmbed =
-        taihe::make_holder<TextEmbeddingImpl, ::ohos::data::intelligence::TextEmbedding>();
-    if (!textAipCoreManager_) {
-        LOG_ERROR(UDMF_ANI, "textAipCoreManager_ is nullptr");
+    auto manager = GetManager<TextEmbeddingImpl>();
+    if (!manager) {
+        LOG_ERROR(UDMF_ANI, "manager is nullptr");
         taihe::set_business_error(PARAMETERS_ERROR, "check param error.");
         return ::taihe::array<::taihe::string>(nullptr, 0);
     }
-    if (!textAipCoreManager_->CheckDeviceType()) {
+    if (!manager->CheckDeviceType()) {
         LOG_ERROR(UDMF_ANI, "CheckDeviceType failed");
         taihe::set_business_error(DEVICE_EXCEPTION_ERROR, "The device does not support this API.");
         return ::taihe::array<::taihe::string>(nullptr, 0);
@@ -425,7 +403,7 @@ OHOS::DataIntelligence::NetworkSyncPolicy ConvertNetworkSyncPolicy(::ohos::data:
         return ::taihe::array<::taihe::string>(nullptr, 0);
     }
     std::vector<std::string> result;
-    int32_t ret = textAipCoreManager_->SplitText(std::string(text), config.size, config.overlapRatio, result);
+    int32_t ret = manager->SplitText(std::string(text), config.size, config.overlapRatio, result);
     if (ret != ERR_OK) {
         LOG_ERROR(UDMF_ANI, "SplitText failed! ret:%{public}d", ret);
         if (ret == DEVICE_EXCEPTION_ERROR) {

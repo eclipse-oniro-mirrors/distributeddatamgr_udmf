@@ -17,6 +17,7 @@
 #define UDMF_DATA_INTELLIGENCE_IMPL_H
 
 #include <dlfcn.h>
+#include <memory>
 #include <stdexcept>
 #include <string>
 
@@ -31,24 +32,31 @@ class TextEmbeddingImpl {
 public:
     TextEmbeddingImpl();
     ~TextEmbeddingImpl();
+    explicit TextEmbeddingImpl(std::shared_ptr<OHOS::DataIntelligence::IAipCoreManager> manager)
+        : textAipCoreManager_(std::move(manager)) {}
     void loadModel();
     void releaseModel();
     ::taihe::array<double> getEmbedding(::taihe::string_view text);
     ::taihe::array<::taihe::array<double>> getEmbeddingArray(::taihe::array_view<::taihe::string> batchTexts);
+
+private:
+    std::shared_ptr<OHOS::DataIntelligence::IAipCoreManager> textAipCoreManager_;
 };
 
 class ImageEmbeddingImpl {
 public:
     ImageEmbeddingImpl();
     ~ImageEmbeddingImpl();
+    explicit ImageEmbeddingImpl(std::shared_ptr<OHOS::DataIntelligence::IAipCoreManager> manager)
+        : imageAipCoreManager_(std::move(manager)) {}
     void loadModel();
     void releaseModel();
     ::taihe::array<double> getEmbedding(::taihe::string_view image);
+
+private:
+    std::shared_ptr<OHOS::DataIntelligence::IAipCoreManager> imageAipCoreManager_;
 };
 
-bool LoadAlgoLibrary(const std::string &fileName, OHOS::DataIntelligence::AipCoreManagerHandle &managerHandle,
-    bool isSingleton);
-bool UnLoadAlgoLibrary(OHOS::DataIntelligence::AipCoreManagerHandle &managerHandle);
 ::ohos::data::intelligence::TextEmbedding getTextEmbeddingModelSync(
     ::ohos::data::intelligence::ModelConfig const& config);
 ::taihe::array<::ohos::data::intelligence::CloudModelInfo> getSupportedCloudModelSync();

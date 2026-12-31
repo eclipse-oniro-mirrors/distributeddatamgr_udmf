@@ -226,12 +226,10 @@ void SetAppShareOptions(::taiheChannel::Intention intention, ::taiheChannel::Sha
     auto status = UdmfClient::GetInstance().SetAppShareOption(intentionInner, shareOptionsInner);
     if (status == E_NO_PERMISSION) {
         taihe::set_business_error(NOPERMISSION, "Permission denied!");
-    }
-    if (status == E_SETTINGS_EXISTED) {
+    } else if (status == E_SETTINGS_EXISTED) {
         taihe::set_business_error(ESETTINGSEXISTED,
             "Settings already exist. To reconfigure, remove the existing sharing options.");
-    }
-    if (status != E_OK) {
+    } else if (status != E_OK) {
         taihe::set_business_error(PARAMETERSERROR, "invalid arguments!");
     }
     return;

@@ -38,7 +38,32 @@ constexpr const char* CLASSNAME_SET = "std.core.Set";
 constexpr const char* CLASSNAME_OBJECT = "std.core.Object";
 constexpr const char* CLASSNAME_DATA_LOAD_INFO = "@ohos.data.unifiedDataChannel.unifiedDataChannel.DataLoadInfoInner";
 constexpr const int MAX_COLLECTION_SIZE = 10 * 1024;
-constexpr const int MAX_DATA_BYTES = 100 * 1024 * 1024;
+
+AniCallback::~AniCallback()
+{
+    auto ref = callback.load();
+    if (!ref) {
+        return;
+    }
+    ScopedAniEnv scopedEnv(vm);
+    auto env = scopedEnv.Get();
+    if (!env || env->GlobalReference_Delete(ref) != ANI_OK) {
+        LOG_ERROR(UDMF_ANI, "Cannot release callback.");
+    }
+}
+
+std::shared_ptr<AniCallback> SaveCallback(ani_env *env, ani_fn_object callback)
+{
+    ani_vm *vm = nullptr;
+    ani_ref ref = nullptr;
+    if (!callback || IsNullOrUndefined(env, static_cast<ani_object>(callback)) ||
+        env->GetVM(&vm) != ANI_OK || !vm ||
+        env->GlobalReference_Create(callback, &ref) != ANI_OK || !ref) {
+        LOG_ERROR(UDMF_ANI, "Failed to register callback.");
+        return nullptr;
+    }
+    return std::make_shared<AniCallback>(vm, static_cast<ani_fn_object>(ref));
+}
 
 ani_ref WrapMapParams(ani_env *env, const std::map<std::string, int64_t> &mapParams)
 {
@@ -254,10 +279,16 @@ ani_status SetSet(ani_env *env, std::set<std::string> &in, ani_object &out)
         LOG_ERROR(UDMF_ANI, "Class_FindMethod failed, status : %{public}d", status);
         return status;
     }
-    ani_array typesArray;
-    ani_ref initValue = {};
-    env->GetUndefined(&initValue);
-    env->Array_New(in.size(), initValue, &typesArray);
+    ani_array typesArray {};
+    ani_ref initValue {};
+    status = env->GetUndefined(&initValue);
+    if (status != ANI_OK) {
+        return status;
+    }
+    status = env->Array_New(in.size(), initValue, &typesArray);
+    if (status != ANI_OK) {
+        return status;
+    }
     ani_size index = 0;
     for (const auto &type : in) {
         ani_object aniType;
@@ -266,7 +297,10 @@ ani_status SetSet(ani_env *env, std::set<std::string> &in, ani_object &out)
             LOG_ERROR(UDMF_ANI, "SetString fail %{public}d", status);
             return status;
         }
-        env->Array_Set(typesArray, index, aniType);
+        status = env->Array_Set(typesArray, index, aniType);
+        if (status != ANI_OK) {
+            return status;
+        }
         index++;
     }
     if ((status = env->Object_New(setCls, setCtor, &out, typesArray)) != ANI_OK) {
@@ -325,7 +359,7 @@ ani_status SetArrayBuffer(ani_env *env, std::vector<uint8_t> value, ani_arraybuf
     auto status = env->CreateArrayBuffer(valueLen, &buffer, &arrayBufferObj);
     if (status != ANI_OK || buffer == nullptr) {
         LOG_ERROR(UDMF_ANI, "CreateArrayBuffer failed, status:%{public}d", status);
-        return status;
+        return status == ANI_OK ? ANI_ERROR : status;
     }
     std::copy(value.begin(), value.end(), reinterpret_cast<uint8_t*>(buffer));
     return ANI_OK;
@@ -397,7 +431,10 @@ std::vector<std::string> GetObjectKeys(ani_env *env, ani_object obj)
 {
     std::vector<std::string> keys;
     ani_class cls {};
-    env->FindClass(CLASSNAME_OBJECT, &cls);
+    if (env->FindClass(CLASSNAME_OBJECT, &cls) != ANI_OK) {
+        LOG_ERROR(UDMF_ANI, "FindClass failed.");
+        return keys;
+    }
     ani_ref result;
     auto status = env->Class_CallStaticMethodByName_Ref(
         cls, "keys", "C{std.core.Object}:C{std.core.Array}", &result, obj);
@@ -510,7 +547,12 @@ ani_status GetArrayBuffer(ani_env *env, ani_object in, std::vector<uint8_t> &out
         LOG_ERROR(UDMF_ANI, "GetArrayBuffer fail, status:%{public}d", status);
         return status;
     }
-    if (dataLen > 0) {
+    if (dataLen > MAX_DATA_BYTES || (dataLen > 0 && data == nullptr)) {
+        return ANI_OUT_OF_RANGE;
+    }
+    if (dataLen == 0) {
+        out.clear();
+    } else {
         out = std::vector<uint8_t>(reinterpret_cast<uint8_t *>(data), reinterpret_cast<uint8_t *>(data) + dataLen);
     }
     return ANI_OK;
@@ -543,6 +585,9 @@ ani_status GetUint8Array(ani_env *env, ani_object in, std::vector<uint8_t> &out)
         LOG_ERROR(UDMF_ANI, "ArrayBuffer_GetInfo fail, status:%{public}d", status);
         return status;
     }
+    if (len > MAX_DATA_BYTES || (len > 0 && data == nullptr)) {
+        return ANI_OUT_OF_RANGE;
+    }
     if (len < 0 || byteOffSet < 0 || static_cast<ani_size>(byteOffSet) > dataLen ||
         static_cast<ani_size>(len) > dataLen - static_cast<ani_size>(byteOffSet)) {
         LOG_ERROR(UDMF_ANI,
@@ -559,7 +604,29 @@ ani_status GetUint8Array(ani_env *env, ani_object in, std::vector<uint8_t> &out)
     return ANI_OK;
 }
 
-ani_status GetMap(ani_env *env, ani_object in, std::shared_ptr<Object> &out, int depth)
+static bool GetMapEntry(ani_env *env, ani_object in, ani_ref next, std::string &key, ani_ref &valueObj)
+{
+    ani_ref keyRef;
+    auto status = env->Object_GetFieldByName_Ref(static_cast<ani_object>(next), "value", &keyRef);
+    if (status != ANI_OK) {
+        LOG_WARN(UDMF_ANI, "Failed to get key value, status %{public}d", status);
+        return false;
+    }
+    status = env->Object_CallMethodByName_Ref(in, "$_get", nullptr, &valueObj, keyRef);
+    if (status != ANI_OK) {
+        LOG_WARN(UDMF_ANI, "Failed to get value for key, status %{public}d", status);
+        return false;
+    }
+    status = GetString(env, static_cast<ani_object>(keyRef), key);
+    if (status != ANI_OK) {
+        LOG_WARN(UDMF_ANI, "Failed to get sring for key, status %{public}d", status);
+        return false;
+    }
+    return true;
+}
+
+ani_status GetMap(ani_env *env, ani_object in, std::shared_ptr<Object> &out, int depth,
+    bool rejectOversized)
 {
     if (depth > MAX_RECURSIVE) {
         LOG_ERROR(UDMF_ANI, "Exceeding the maximum recursion depth");
@@ -571,49 +638,40 @@ ani_status GetMap(ani_env *env, ani_object in, std::shared_ptr<Object> &out, int
         LOG_ERROR(UDMF_ANI, "Failed to get keys iterator, status %{public}d", status);
         return status;
     }
-    out = std::make_shared<Object>();
+    auto object = std::make_shared<Object>();
     for (int loopCount = 0; loopCount < MAX_COLLECTION_SIZE; ++loopCount) {
         ani_ref next;
         ani_boolean done;
         status = env->Object_CallMethodByName_Ref(static_cast<ani_object>(keys), "next", nullptr, &next);
         if (status != ANI_OK) {
             LOG_ERROR(UDMF_ANI, "Failed to get next key, status %{public}d", status);
-            break;
+            return status;
         }
         status = env->Object_GetFieldByName_Boolean(static_cast<ani_object>(next), "done", &done);
         if (status != ANI_OK) {
             LOG_ERROR(UDMF_ANI, "Failed to check iterator done, status %{public}d", status);
-            break;
+            return status;
         }
         if (done) {
             break;
         }
-        ani_ref key_value;
-        status = env->Object_GetFieldByName_Ref(static_cast<ani_object>(next), "value", &key_value);
-        if (status != ANI_OK) {
-            LOG_WARN(UDMF_ANI, "Failed to get key value, status %{public}d", status);
-            continue;
-        }
-        ani_ref value_obj;
-        status = env->Object_CallMethodByName_Ref(in, "$_get", nullptr, &value_obj, key_value);
-        if (status != ANI_OK) {
-            LOG_WARN(UDMF_ANI, "Failed to get value for key, status %{public}d", status);
-            continue;
-        }
         std::string key;
-        status = GetString(env, static_cast<ani_object>(key_value), key);
-        if (status != ANI_OK) {
-            LOG_WARN(UDMF_ANI, "Failed to get sring for key, status %{public}d", status);
+        ani_ref valueObj;
+        if (!GetMapEntry(env, in, next, key, valueObj)) {
             continue;
         }
         ValueType value;
-        status = ConverObject(env, static_cast<ani_object>(value_obj), value, depth + 1);
+        status = ConverObject(env, static_cast<ani_object>(valueObj), value, depth + 1, rejectOversized);
+        if (rejectOversized && status == ANI_OUT_OF_RANGE) {
+            return status;
+        }
         if (status != ANI_OK) {
             LOG_WARN(UDMF_ANI, "Failed to get sring for key, status %{public}d", status);
             continue;
         }
-        out->value_[key] = value;
+        object->value_[key] = std::move(value);
     }
+    out = std::move(object);
     return ANI_OK;
 }
 
@@ -695,7 +753,8 @@ ani_status GetAcceptableInfo(ani_env *env, ani_object in, DataLoadInfo &out)
     return ANI_OK;
 }
 
-ani_status GetObject(ani_env *env, ani_object in, ValueType &out, int depth)
+ani_status GetObject(ani_env *env, ani_object in, ValueType &out, int depth,
+    bool rejectOversized)
 {
     if (depth > MAX_RECURSIVE) {
         LOG_ERROR(UDMF_ANI, "Exceeding the maximum recursion depth");
@@ -711,7 +770,10 @@ ani_status GetObject(ani_env *env, ani_object in, ValueType &out, int depth)
             continue;
         }
         ValueType value = nullptr;
-        status = ConverObject(env, static_cast<ani_object>(aniValue), value, depth + 1);
+        status = ConverObject(env, static_cast<ani_object>(aniValue), value, depth + 1, rejectOversized);
+        if (rejectOversized && status == ANI_OUT_OF_RANGE) {
+            return status;
+        }
         if (status != ANI_OK) {
             LOG_WARN(UDMF_ANI, "ConverObject fail");
             continue;
@@ -722,23 +784,9 @@ ani_status GetObject(ani_env *env, ani_object in, ValueType &out, int depth)
     return ANI_OK;
 }
 
-ani_status ConverObject(ani_env *env, ani_object aniObj, ValueType &valueType, int depth)
+static ani_status ConvertPrimitive(ani_env *env, ani_object aniObj, ObjectType type, ValueType &valueType)
 {
-    if (depth > MAX_RECURSIVE) {
-        LOG_ERROR(UDMF_ANI, "Exceeding the maximum recursion depth");
-        return ANI_ERROR;
-    }
-    auto type = GetObjectType(env, aniObj);
-    if (type == ObjectType::OBJ_BUTT) {
-        LOG_ERROR(UDMF_ANI, "Invalid object type");
-        return ANI_ERROR;
-    } else if (type == ObjectType::OBJ_NULL) {
-        valueType = std::monostate();
-        return ANI_OK;
-    } else if (type == ObjectType::OBJ_UNDEFINED) {
-        valueType = nullptr;
-        return ANI_OK;
-    } else if (type == ObjectType::OBJ_INT) {
+    if (type == ObjectType::OBJ_INT) {
         int32_t value = 0;
         auto status = GetInt(env, aniObj, value);
         if (status != ANI_OK) {
@@ -783,18 +831,31 @@ ani_status ConverObject(ani_env *env, ani_object aniObj, ValueType &valueType, i
         }
         valueType = value;
         return ANI_OK;
-    } else if (type == ObjectType::OBJ_ARRAY_BUFFER) {
-        std::vector<uint8_t> value;
-        auto status = GetArrayBuffer(env, aniObj, value);
-        if (status != ANI_OK) {
-            LOG_ERROR(UDMF_ANI, "GetArrayBuffer fail, status:%{public}d", status);
-            return status;
-        }
-        valueType = std::move(value);
+    }
+    return ANI_OK;
+}
+
+ani_status ConverObject(ani_env *env, ani_object aniObj, ValueType &valueType, int depth,
+    bool rejectOversized)
+{
+    if (depth > MAX_RECURSIVE) {
+        LOG_ERROR(UDMF_ANI, "Exceeding the maximum recursion depth");
+        return ANI_ERROR;
+    }
+    auto type = GetObjectType(env, aniObj);
+    if (type == ObjectType::OBJ_BUTT) {
+        LOG_ERROR(UDMF_ANI, "Invalid object type");
+        return ANI_ERROR;
+    } else if (type == ObjectType::OBJ_NULL) {
+        valueType = std::monostate();
         return ANI_OK;
-    } else if (type == ObjectType::OBJ_UINT8_ARRAY) {
+    } else if (type == ObjectType::OBJ_UNDEFINED) {
+        valueType = nullptr;
+        return ANI_OK;
+    } else if (type == ObjectType::OBJ_ARRAY_BUFFER || type == ObjectType::OBJ_UINT8_ARRAY) {
         std::vector<uint8_t> value;
-        auto status = GetUint8Array(env, aniObj, value);
+        auto status = type == ObjectType::OBJ_ARRAY_BUFFER ? GetArrayBuffer(env, aniObj, value) :
+            GetUint8Array(env, aniObj, value);
         if (status != ANI_OK) {
             LOG_ERROR(UDMF_ANI, "GetArrayBuffer fail, status:%{public}d", status);
             return status;
@@ -803,7 +864,7 @@ ani_status ConverObject(ani_env *env, ani_object aniObj, ValueType &valueType, i
         return ANI_OK;
     } else if (type == ObjectType::OBJ_MAP) {
         std::shared_ptr<Object> value;
-        auto status = GetMap(env, aniObj, value, depth + 1);
+        auto status = GetMap(env, aniObj, value, depth + 1, rejectOversized);
         if (status != ANI_OK) {
             LOG_ERROR(UDMF_ANI, "GetMap fail, status:%{public}d", status);
             return status;
@@ -811,14 +872,14 @@ ani_status ConverObject(ani_env *env, ani_object aniObj, ValueType &valueType, i
         valueType = value;
         return ANI_OK;
     } else if (type == ObjectType::OBJ_OBJECT) {
-        auto status = GetObject(env, aniObj, valueType, depth + 1);
+        auto status = GetObject(env, aniObj, valueType, depth + 1, rejectOversized);
         if (status != ANI_OK) {
             LOG_ERROR(UDMF_ANI, "GetObject fail, status:%{public}d", status);
             return status;
         }
         return ANI_OK;
     }
-    return ANI_OK;
+    return ConvertPrimitive(env, aniObj, type, valueType);
 }
 
 bool IsNullOrUndefined(ani_env *env, ani_object aniObj)

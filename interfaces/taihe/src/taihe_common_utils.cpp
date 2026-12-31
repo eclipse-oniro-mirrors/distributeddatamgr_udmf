@@ -160,28 +160,59 @@ UriPermission ConvertUriPermission(::taiheChannel::UriPermission value)
 }
 
 ValueType ConvertValueType(ani_env *env, const ::taihe::string_view &type,
-    ::taiheChannel::ValueType const& value)
+    ::taiheChannel::ValueType const& value, ani_status *error)
 {
     auto convertor = CONVERTORS_TO_OBJ.find(value.get_tag());
     if (convertor != CONVERTORS_TO_OBJ.end()) {
         return convertor->second(value);
     }
-    auto obj = value.get_recordData_ref();
+    ani_object in {};
+    if (value.get_tag() == thTypeTag::object) {
+        in = reinterpret_cast<ani_object>(value.get_object_ref());
+    } else if (value.get_tag() == thTypeTag::recordData) {
+        const auto &obj = value.get_recordData_ref();
+        if (type != "openharmony.pixel-map" && type != "openharmony.want") {
+            return ConvertRecordData(env, obj, 0, error);
+        }
+        if (obj.get_tag() == taiheChannel::RecordData::tag_t::object) {
+            in = reinterpret_cast<ani_object>(obj.get_object_ref());
+        }
+    }
+    if (!in) {
+        if (error) {
+            *error = ANI_INVALID_ARGS;
+        }
+        LOG_WARN(UDMF_ANI, "Expected an object value.");
+        return nullptr;
+    }
     if (type == "openharmony.pixel-map") {
-        auto pixelMapVal = reinterpret_cast<ani_object>(obj.get_object_ref());
-        return OHOS::Media::PixelMapTaiheAni::GetNativePixelMap(env, pixelMapVal);
-    } else if (type == "openharmony.want") {
+        return OHOS::Media::PixelMapTaiheAni::GetNativePixelMap(env, in);
+    }
+    if (type == "openharmony.want") {
         OHOS::AAFwk::Want want;
-        auto wantVal = reinterpret_cast<ani_object>(obj.get_object_ref());
-        OHOS::AppExecFwk::UnwrapWant(env, wantVal, want);
+        if (!OHOS::AppExecFwk::UnwrapWant(env, in, want)) {
+            LOG_WARN(UDMF_ANI, "Failed to unwrap Want.");
+        }
         return std::make_shared<OHOS::AAFwk::Want>(want);
     }
-    return ConvertRecordData(env, obj, 0);
+    ValueType result = nullptr;
+    auto status = ConverObject(env, in, result, 1, error != nullptr);
+    if (status != ANI_OK) {
+        if (error) {
+            *error = status;
+        }
+        LOG_WARN(UDMF_ANI, "Failed to convert object.");
+        return nullptr;
+    }
+    return result;
 }
 
-ValueType ConvertRecordData(ani_env *env, ::taiheChannel::RecordData const& value, int depth)
+ValueType ConvertRecordData(ani_env *env, const taiheChannel::RecordData &value, int depth, ani_status *error)
 {
     if (depth > MAX_RECURSIVE) {
+        if (error) {
+            *error = ANI_ERROR;
+        }
         LOG_ERROR(UDMF_ANI, "Exceeding the maximum recursion depth");
         return nullptr;
     }
@@ -194,18 +225,28 @@ ValueType ConvertRecordData(ani_env *env, ::taiheChannel::RecordData const& valu
             valueType = std::monostate();
             break;
         case taiheChannel::RecordData::tag_t::recordMap: {
-            auto recordMap = value.get_recordMap_ref();
+            const auto &recordMap = value.get_recordMap_ref();
             auto obj = std::make_shared<Object>();
-            for (auto &item : recordMap) {
+            for (const auto &item : recordMap) {
                 std::string attrName(item.first);
-                obj->value_[attrName] = ConvertRecordData(env, item.second, depth + 1);
+                obj->value_[attrName] = ConvertRecordData(env, item.second, depth + 1, error);
+                if (error && *error != ANI_OK) {
+                    return nullptr;
+                }
             }
             valueType = std::move(obj);
             break;
         }
         case taiheChannel::RecordData::tag_t::object: {
             auto in = reinterpret_cast<ani_object>(value.get_object_ref());
-            ConverObject(env, in, valueType, depth + 1);
+            auto status = in ? ConverObject(env, in, valueType, depth + 1, error != nullptr) : ANI_INVALID_ARGS;
+            if (status != ANI_OK) {
+                if (error) {
+                    *error = status;
+                }
+                LOG_WARN(UDMF_ANI, "Failed to convert record object.");
+                return nullptr;
+            }
             break;
         }
         case taiheChannel::RecordData::tag_t::recordArray: {
@@ -214,6 +255,8 @@ ValueType ConvertRecordData(ani_env *env, ::taiheChannel::RecordData const& valu
     }
     return valueType;
 }
+
+static ::taiheChannel::ValueType ConvertObjectValue(const ValueType &value);
 
 ::taiheChannel::ValueType ConvertValueType(const ValueType &value)
 {
@@ -236,6 +279,11 @@ ValueType ConvertRecordData(ani_env *env, ::taiheChannel::RecordData const& valu
         std::vector<uint8_t> dataArray = std::get<std::vector<uint8_t>>(value);
         return ::taiheChannel::ValueType::make_ArrayBuffer(taihe::array<uint8_t>(dataArray));
     }
+    return ConvertObjectValue(value);
+}
+
+static ::taiheChannel::ValueType ConvertObjectValue(const ValueType &value)
+{
     if (std::holds_alternative<std::shared_ptr<OHOS::AAFwk::Want>>(value)) {
         auto want = std::get<std::shared_ptr<OHOS::AAFwk::Want>>(value);
         if (want == nullptr) {
@@ -263,6 +311,9 @@ ValueType ConvertRecordData(ani_env *env, ::taiheChannel::RecordData const& valu
     }
     if (std::holds_alternative<std::shared_ptr<Object>>(value)) {
         auto obj = std::get<std::shared_ptr<Object>>(value);
+        if (!obj) {
+            return ::taiheChannel::ValueType::make_nullType();
+        }
         std::string type;
         if (obj->GetValue(UNIFORM_DATA_TYPE, type)) {
             auto convertor = CONVERTORS_TO_TAIHE.find(type);
@@ -281,6 +332,40 @@ ValueType ConvertRecordData(ani_env *env, ::taiheChannel::RecordData const& valu
     return ::taiheChannel::ValueType::make_nullType();
 }
 
+static ani_status BoxRecordValue(const ValueType &value, ani_object &out)
+{
+    auto env = ::taihe::get_env();
+    if (auto number = std::get_if<double>(&value)) {
+        return SetDouble(env, *number, out);
+    }
+    if (auto number = std::get_if<int32_t>(&value)) {
+        return SetInt(env, *number, out);
+    }
+    if (auto number = std::get_if<int64_t>(&value)) {
+        return SetLong(env, *number, out);
+    }
+    if (auto flag = std::get_if<bool>(&value)) {
+        return SetBoolean(env, *flag, out);
+    }
+    if (auto text = std::get_if<std::string>(&value)) {
+        ani_string str {};
+        auto status = env->String_NewUTF8(text->c_str(), text->size(), &str);
+        if (status != ANI_OK) {
+            LOG_INFO(UDMF_ANI, "String_NewUTF8 failed");
+            return status;
+        }
+        out = str;
+        return ANI_OK;
+    }
+    if (auto bytes = std::get_if<std::vector<uint8_t>>(&value)) {
+        ani_arraybuffer buffer {};
+        auto status = SetArrayBuffer(env, *bytes, buffer);
+        out = buffer;
+        return status;
+    }
+    return ANI_ERROR;
+}
+
 ::taiheChannel::RecordData ConvertRecordData(std::shared_ptr<Object> object, int depth)
 {
     taihe::map<taihe::string, ::taiheChannel::RecordData> recordMap;
@@ -288,68 +373,11 @@ ValueType ConvertRecordData(ani_env *env, ::taiheChannel::RecordData const& valu
         LOG_ERROR(UDMF_ANI, "Exceeding the maximum recursion depth");
         return ::taiheChannel::RecordData::make_recordMap(recordMap);
     }
+    if (!object) {
+        return ::taiheChannel::RecordData::make_nullType();
+    }
     for (auto &[key, value] : object->value_) {
-        if (std::holds_alternative<double>(value)) {
-            auto d = std::get<double>(value);
-            ani_object doubleObj {};
-            auto status = SetDouble(::taihe::get_env(), d, doubleObj);
-            if (status != ANI_OK) {
-                continue;
-            }
-            uintptr_t doulePtr = reinterpret_cast<uintptr_t>(doubleObj);
-            recordMap.emplace(key, ::taiheChannel::RecordData::make_object(doulePtr));
-            continue;
-        } else if (std::holds_alternative<int32_t>(value)) {
-            auto i32 = std::get<int32_t>(value);
-            ani_object intObj {};
-            auto status = SetInt(::taihe::get_env(), i32, intObj);
-            if (status != ANI_OK) {
-                continue;
-            }
-            uintptr_t intPtr = reinterpret_cast<uintptr_t>(intObj);
-            recordMap.emplace(key, ::taiheChannel::RecordData::make_object(intPtr));
-            continue;
-        } else if (std::holds_alternative<int64_t>(value)) {
-            auto i64 = std::get<int64_t>(value);
-            ani_object longObj {};
-            auto status = SetLong(::taihe::get_env(), i64, longObj);
-            if (status != ANI_OK) {
-                continue;
-            }
-            uintptr_t longPtr = reinterpret_cast<uintptr_t>(longObj);
-            recordMap.emplace(key, ::taiheChannel::RecordData::make_object(longPtr));
-            continue;
-        } else if (std::holds_alternative<bool>(value)) {
-            auto b = std::get<bool>(value);
-            ani_object boolObj {};
-            auto status = SetBoolean(::taihe::get_env(), b, boolObj);
-            if (status != ANI_OK) {
-                continue;
-            }
-            uintptr_t boolPtr = reinterpret_cast<uintptr_t>(boolObj);
-            recordMap.emplace(key, ::taiheChannel::RecordData::make_object(boolPtr));
-            continue;
-        } else if (std::holds_alternative<std::string>(value)) {
-            auto s = std::get<std::string>(value);
-            ani_string strObj;
-            auto env = ::taihe::get_env();
-            if (env->String_NewUTF8(s.c_str(), s.size(), &strObj) != ANI_OK) {
-                LOG_INFO(UDMF_ANI, "String_NewUTF8 failed");
-            }
-            uintptr_t strPtr = reinterpret_cast<uintptr_t>(strObj);
-            recordMap.emplace(key, ::taiheChannel::RecordData::make_object(strPtr));
-            continue;
-        } else if (std::holds_alternative<std::vector<uint8_t>>(value)) {
-            std::vector<uint8_t> dataArray = std::get<std::vector<uint8_t>>(value);
-            ani_arraybuffer arrayBufferObj {};
-            auto status = SetArrayBuffer(taihe::get_env(), dataArray, arrayBufferObj);
-            if (status != ANI_OK) {
-                continue;
-            }
-            uintptr_t bufferPtr = reinterpret_cast<uintptr_t>(arrayBufferObj);
-            recordMap.emplace(key, ::taiheChannel::RecordData::make_object(bufferPtr));
-            continue;
-        } else if (std::holds_alternative<std::shared_ptr<OHOS::AAFwk::Want>>(value)) {
+        if (std::holds_alternative<std::shared_ptr<OHOS::AAFwk::Want>>(value)) {
             auto want = std::get<std::shared_ptr<OHOS::AAFwk::Want>>(value);
             if (want == nullptr) {
                 LOG_WARN(UDMF_ANI, "<Want> is null");
@@ -358,9 +386,7 @@ ValueType ConvertRecordData(ani_env *env, ::taiheChannel::RecordData const& valu
                 continue;
             }
             ani_object wantObj = OHOS::AppExecFwk::WrapWant(taihe::get_env(), *want);
-            uintptr_t wantPtr = reinterpret_cast<uintptr_t>(wantObj);
-            recordMap.emplace(key, ::taiheChannel::RecordData::make_object(wantPtr));
-            continue;
+            recordMap.emplace(key, ::taiheChannel::RecordData::make_object(reinterpret_cast<uintptr_t>(wantObj)));
         } else if (std::holds_alternative<std::shared_ptr<OHOS::Media::PixelMap>>(value)) {
             auto pixelMap = std::get<std::shared_ptr<OHOS::Media::PixelMap>>(value);
             if (pixelMap == nullptr) {
@@ -375,16 +401,17 @@ ValueType ConvertRecordData(ani_env *env, ::taiheChannel::RecordData const& valu
                 LOG_INFO(UDMF_ANI, "<PixelMap> is not null");
             }
             recordMap.emplace(key, ::taiheChannel::RecordData::make_object(pixelMapPtr));
-            continue;
         } else if (std::holds_alternative<std::shared_ptr<Object>>(value)) {
             recordMap.emplace(key, ConvertRecordData(std::get<std::shared_ptr<Object>>(value), depth + 1));
-            continue;
         } else if (std::holds_alternative<nullptr_t>(value)) {
             recordMap.emplace(key, ::taiheChannel::RecordData::make_nullType());
-            continue;
         } else if (std::holds_alternative<std::monostate>(value)) {
             recordMap.emplace(key, ::taiheChannel::RecordData::make_undefinedType());
-            continue;
+        } else {
+            ani_object boxed {};
+            if (BoxRecordValue(value, boxed) == ANI_OK) {
+                recordMap.emplace(key, ::taiheChannel::RecordData::make_object(reinterpret_cast<uintptr_t>(boxed)));
+            }
         }
     }
     return ::taiheChannel::RecordData::make_recordMap(recordMap);
@@ -884,7 +911,7 @@ std::shared_ptr<Object> ConvertContentForm(::taiheStruct::ContentForm &form)
 {
     std::string uniformDataType;
     udsObj->GetValue(UNIFORM_DATA_TYPE, uniformDataType);
-    int32_t formId;
+    int32_t formId = 0;
     udsObj->GetValue(FORMID, formId);
     std::string formName;
     udsObj->GetValue(FORMNAME, formName);
@@ -995,7 +1022,9 @@ std::shared_ptr<Object> ConvertFileUri(::taiheStruct::FileUri &file)
     std::string uniformDataType;
     udsObj->GetValue(UNIFORM_DATA_TYPE, uniformDataType);
     std::shared_ptr<OHOS::Media::PixelMap> pixelMapObj;
-    udsObj->GetValue(PIXEL_MAP, pixelMapObj);
+    if (!udsObj->GetValue(PIXEL_MAP, pixelMapObj) || !pixelMapObj) {
+        return ::taiheChannel::ValueType::make_nullType();
+    }
     ani_object aniPixel =
         OHOS::Media::PixelMapTaiheAni::CreateEtsPixelMap(taihe::get_env(), pixelMapObj);
     ::taihe::string thType = ::taihe::string(uniformDataType);
@@ -1027,7 +1056,10 @@ std::shared_ptr<Object> ConvertPixelMap(::taiheStruct::PixelMap &pixel)
         obj->value_[DETAILS] = ObjectUtils::ConvertToObject(udDetails);
     }
     auto pixelMapVal = reinterpret_cast<ani_object>(pixel.pixelMap);
-    obj->value_[PIXEL_MAP] = OHOS::Media::PixelMapTaiheAni::GetNativePixelMap(taihe::get_env(), pixelMapVal);
+    if (pixelMapVal != nullptr) {
+        obj->value_[PIXEL_MAP] =
+            OHOS::Media::PixelMapTaiheAni::GetNativePixelMap(taihe::get_env(), pixelMapVal);
+    }
     return obj;
 }
 
@@ -1080,8 +1112,10 @@ OHOS::UDMF::UnifiedDataProperties ConvertUnifiedDataProperties(::taiheChannel::U
     ::taihe::optional<::taihe::callback<uintptr_t(::taihe::string_view type)>> getDelayDataOpt;
 
     ani_object aniTimeStamp {};
-    SetTimestamp(taihe::get_env(), value.timestamp, aniTimeStamp);
-    auto timestampOpt = ::taihe::optional<uintptr_t>::make(reinterpret_cast<uintptr_t>(aniTimeStamp));
+    ::taihe::optional<uintptr_t> timestampOpt;
+    if (SetTimestamp(taihe::get_env(), value.timestamp, aniTimeStamp) == ANI_OK && aniTimeStamp) {
+        timestampOpt.emplace(reinterpret_cast<uintptr_t>(aniTimeStamp));
+    }
 
     ::taihe::optional<::taihe::array<::taiheChannel::UriPermission>> uriAuthorizationPoliciesOpt;
     if (!value.uriAuthorizationPolicies.empty()) {

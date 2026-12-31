@@ -46,7 +46,7 @@ UriPermission ConvertUriPermission(::ohos::data::unifiedDataChannel::UriPermissi
 ::ohos::data::unifiedDataChannel::UriPermission ConvertUriPermission(OHOS::UDMF::UriPermission value);
 ::taihe::array<::taihe::string> ConvertStringVectorToTaiheArray(const std::vector<std::string>& stringVector);
 ValueType ConvertValueType(ani_env *env, const ::taihe::string_view &type,
-    ::ohos::data::unifiedDataChannel::ValueType const& value);
+    ::ohos::data::unifiedDataChannel::ValueType const& value, ani_status *error = nullptr);
 ::ohos::data::unifiedDataChannel::ValueType ConvertValueType(const ValueType &value);
 UDDetails ConvertUDDetails(const ::taihe::map_view<::taihe::string, ::taihe::string> &details);
 ::taihe::map<::taihe::string, ::taihe::string> ConvertUDDetailsToString(const UDDetails &details);
@@ -62,7 +62,8 @@ ShareOptions ConvertShareOptions(::ohos::data::unifiedDataChannel::ShareOptions 
 Visibility ConvertVisibility(::ohos::data::unifiedDataChannel::Visibility value);
 ::taihe::array<::taihe::string> ConvertStringVectorToTaiheArray(const std::vector<std::string>& stringVector);
 ::ohos::data::unifiedDataChannel::ShareOptions ConvertShareOptions(OHOS::UDMF::ShareOptions value);
-ValueType ConvertRecordData(ani_env *env, ::ohos::data::unifiedDataChannel::RecordData const& value, int depth);
+ValueType ConvertRecordData(ani_env *env, const taiheChannel::RecordData &value, int depth,
+    ani_status *error = nullptr);
 ::ohos::data::unifiedDataChannel::RecordData ConvertRecordData(std::shared_ptr<Object> object, int depth);
 ::ohos::data::unifiedDataChannel::ValueType ConvertPlainText(std::shared_ptr<Object> udsObj);
 std::shared_ptr<Object> ConvertPlainText(::taiheStruct::PlainText &text);
